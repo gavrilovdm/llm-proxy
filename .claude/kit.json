@@ -15,6 +15,7 @@
       ],
       "command": "npx --no-install eslint --no-config-lookup -c eslint.docs.mjs {file}"
     },
-    "git-flow": {}
+    "git-flow": {},
+    "claude-agent": {}
   }
 }
