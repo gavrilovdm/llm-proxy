@@ -170,11 +170,15 @@ type AnthropicImageSource =
   | { type: "base64"; media_type: string; data: string }
   | { type: "url"; url: string };
 
-type AnthropicRequestContent =
-  | { type: "text"; text: string }
-  | { type: "image"; source: AnthropicImageSource }
-  | { type: "tool_use"; id: string; name: string; input: unknown }
-  | { type: "tool_result"; tool_use_id: string; content: string };
+type CacheControl = { cache_control?: { type: "ephemeral" } };
+
+type AnthropicRequestContent = CacheControl &
+  (
+    | { type: "text"; text: string }
+    | { type: "image"; source: AnthropicImageSource }
+    | { type: "tool_use"; id: string; name: string; input: unknown }
+    | { type: "tool_result"; tool_use_id: string; content: string }
+  );
 
 export function toAnthropicMessagesRequest(
   request: OpenAiChatCompletionRequest,
@@ -241,6 +245,7 @@ export function toAnthropicMessagesRequest(
   // text. Clients then get plausible answers that silently skip their rules, so
   // the instructions travel at the front of the first user turn instead.
   foldInstructions(messages, instructions);
+  addCacheBreakpoints(messages);
 
   return {
     model,
@@ -306,12 +311,28 @@ export function toOpenAiChatCompletion(
         finish_reason: toFinishReason(response.stop_reason, !structured),
       },
     ],
-    usage: {
-      prompt_tokens: response.usage?.input_tokens ?? 0,
-      completion_tokens: response.usage?.output_tokens ?? 0,
-      total_tokens:
-        (response.usage?.input_tokens ?? 0) + (response.usage?.output_tokens ?? 0),
-    },
+    usage: toOpenAiUsage(response.usage),
+  };
+}
+
+/**
+ * OpenAI counts cached tokens inside `prompt_tokens` and names them in
+ * `prompt_tokens_details`; Anthropic reports them apart from `input_tokens`.
+ */
+function toOpenAiUsage(usage: AnthropicUsage | undefined): {
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  prompt_tokens_details?: { cached_tokens: number };
+} {
+  const cacheRead = usage?.cache_read_input_tokens ?? 0;
+  const prompt = (usage?.input_tokens ?? 0) + cacheRead + (usage?.cache_creation_input_tokens ?? 0);
+  const completion = usage?.output_tokens ?? 0;
+  return {
+    prompt_tokens: prompt,
+    completion_tokens: completion,
+    total_tokens: prompt + completion,
+    ...(cacheRead ? { prompt_tokens_details: { cached_tokens: cacheRead } } : {}),
   };
 }
 
@@ -642,6 +663,23 @@ function toAnthropicContentBlocks(
     });
   }
   return content;
+}
+
+/**
+ * Mark the client's instructions and the end of the conversation as cache
+ * breakpoints. Chat clients resend the same instructions and history on every
+ * turn; without breakpoints Anthropic bills all of it as fresh input each time
+ * (seen live: darya-demo-bot sent ~9k input tokens per call with cache_read=0).
+ * The first breakpoint is shared by every conversation of one client, the last
+ * one lets the next turn read the whole history from the cache. Prefixes under
+ * the model's minimum are not cached and cost nothing extra.
+ */
+function addCacheBreakpoints(messages: AnthropicMessage[]): void {
+  const first = messages.find((message) => message.role === "user")?.content[0];
+  const last = messages.at(-1)?.content.at(-1);
+  for (const block of new Set([first, last])) {
+    if (block) block.cache_control = { type: "ephemeral" };
+  }
 }
 
 function foldInstructions(

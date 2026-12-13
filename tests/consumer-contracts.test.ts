@@ -225,9 +225,11 @@ describe("contract: landing-factory", () => {
     );
     expect(r.status).toBe(200);
     expect(typeof ((await r.json()) as any).choices[0].message.content).toBe("string");
-    expect(lastUpstreamBody?.messages?.flatMap((m) => m.content)).toContainEqual({
-      type: "image",
-      source: { type: "base64", media_type: "image/png", data: "AAAA" },
-    });
+    expect(lastUpstreamBody?.messages?.flatMap((m) => m.content)).toContainEqual(
+      expect.objectContaining({
+        type: "image",
+        source: { type: "base64", media_type: "image/png", data: "AAAA" },
+      }),
+    );
   });
 });
