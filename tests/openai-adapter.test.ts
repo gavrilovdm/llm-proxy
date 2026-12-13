@@ -25,9 +25,9 @@ describe("OpenAI adapter request translation", () => {
     }) as { messages: { role: string; content: unknown[] }[] };
 
     expect(request.messages[0]?.content.slice(-3)).toEqual([
-      { type: "text", text: "Compare the mockup with the screenshot." },
+      { type: "text", text: "Compare the mockup with the screenshot.", cache_control: { type: "ephemeral" } },
       { type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } },
-      { type: "image", source: { type: "url", url: "https://example.com/shot.jpg" } },
+      { type: "image", source: { type: "url", url: "https://example.com/shot.jpg" }, cache_control: { type: "ephemeral" } },
     ]);
   });
 
@@ -43,6 +43,7 @@ describe("OpenAI adapter request translation", () => {
     expect(request.messages[0]?.content).toContainEqual({
       type: "image",
       source: { type: "base64", media_type: "image/webp", data: "BBBB" },
+      cache_control: { type: "ephemeral" },
     });
   });
 
@@ -55,6 +56,7 @@ describe("OpenAI adapter request translation", () => {
     expect(request.messages[0]?.content).toContainEqual({
       type: "image",
       source: { type: "base64", media_type: "image/jpeg", data: "CCCC" },
+      cache_control: { type: "ephemeral" },
     });
   });
 
@@ -379,8 +381,8 @@ describe("OpenAI adapter workarounds for the OAuth upstream", () => {
       {
         role: "user",
         content: [
-          { type: "text", text: "Answer with one word." },
-          { type: "text", text: "2+2?" },
+          { type: "text", text: "Answer with one word.", cache_control: { type: "ephemeral" } },
+          { type: "text", text: "2+2?", cache_control: { type: "ephemeral" } },
         ],
       },
     ]);
@@ -396,7 +398,7 @@ describe("OpenAI adapter workarounds for the OAuth upstream", () => {
       ],
     }) as { messages: Array<{ role: string; content: Array<{ type: string }> }> };
 
-    expect(request.messages[0]).toEqual({ role: "user", content: [{ type: "text", text: "Be brief." }] });
+    expect(request.messages[0]).toEqual({ role: "user", content: [{ type: "text", text: "Be brief.", cache_control: { type: "ephemeral" } }] });
     expect(request.messages[2].content[0].type).toBe("tool_result");
   });
 
@@ -465,7 +467,7 @@ describe("OpenAI adapter workarounds for the OAuth upstream", () => {
     }) as { tool_choice: unknown; messages: Array<{ content: unknown[] }> };
 
     expect(request.tool_choice).toEqual({ type: "tool", name: "read_file" });
-    expect(request.messages[0].content).toEqual([{ type: "text", text: "go" }]);
+    expect(request.messages[0].content).toEqual([{ type: "text", text: "go", cache_control: { type: "ephemeral" } }]);
   });
 
   it("drops empty text next to tool calls", () => {
@@ -569,3 +571,55 @@ function fakeServerResponse(): PassThrough & {
   stream.body = () => Buffer.concat(chunks).toString("utf8");
   return stream;
 }
+
+describe("OpenAI adapter prompt caching", () => {
+  const breakpoints = (request: unknown) =>
+    (request as { messages: Array<{ content: Array<{ text?: string; cache_control?: unknown }> }> }).messages
+      .flatMap((m) => m.content)
+      .filter((block) => block.cache_control)
+      .map((block) => block.text);
+
+  it("marks the client's instructions and the end of the conversation", () => {
+    const request = toAnthropicMessagesRequest({
+      model: "cpxsonnet",
+      messages: [
+        { role: "system", content: "Long stable instructions." },
+        { role: "user", content: "first" },
+        { role: "assistant", content: "reply" },
+        { role: "user", content: "second" },
+      ],
+    });
+
+    expect(breakpoints(request)).toEqual(["Long stable instructions.", "second"]);
+  });
+
+  it("keeps the billing marker as plain system text", () => {
+    const request = toAnthropicMessagesRequest({
+      model: "cpxsonnet",
+      messages: [{ role: "user", content: "hi" }],
+    }) as { system: unknown };
+
+    expect(typeof request.system).toBe("string");
+  });
+});
+
+describe("OpenAI adapter usage with prompt caching", () => {
+  it("counts cached tokens inside prompt_tokens, as OpenAI does", () => {
+    const completion = toOpenAiChatCompletion(
+      {
+        id: "msg_1",
+        content: [{ type: "text", text: "ok" }],
+        stop_reason: "end_turn",
+        usage: { input_tokens: 4, output_tokens: 10, cache_read_input_tokens: 6000, cache_creation_input_tokens: 500 },
+      } as never,
+      "cpxsonnet",
+    ) as { usage: unknown };
+
+    expect(completion.usage).toEqual({
+      prompt_tokens: 6504,
+      completion_tokens: 10,
+      total_tokens: 6514,
+      prompt_tokens_details: { cached_tokens: 6000 },
+    });
+  });
+});
