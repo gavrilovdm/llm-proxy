@@ -20,6 +20,7 @@ part B is a Linux server, part C connects a project to an installed proxy.
 - Do not open port 8787 to the internet. Public access goes through ngrok
   (part A) or a TLS reverse proxy (part B).
 - Ask the user before any step that needs them: logging in to Claude Code,
+  signing in with ChatGPT,
   choosing a domain, changing DNS, or entering settings in Cursor.
 
 ## Part A. Local machine (macOS + ngrok)
@@ -43,6 +44,14 @@ only works while your laptop is on.
    ```
    Check: `node dist/cli.js status` shows `loggedIn true` and
    `proxyKeyConfigured true`.
+   **ChatGPT plan (optional, for `gpt-*` models).** Ask the user to run this and
+   approve access in the browser:
+   ```sh
+   node dist/cli.js openai login
+   ```
+   Check: `node dist/cli.js status` shows `openaiLoggedIn true`. A running proxy
+   needs no restart. One subscription is enough: without a Claude session skip
+   `import-claude-code`.
 4. **Run as a service** (starts at login, restarts if it dies):
    ```sh
    node dist/cli.js install-service   # log: ~/.llm-proxy/logs/proxy.log
@@ -104,6 +113,19 @@ Mac. Nothing keeps it in sync after that.
    Give the key to the user.
    Check: `sudo -u llmproxy node dist/cli.js status` shows `loggedIn true`
    and `proxyKeyConfigured true`.
+
+   **ChatGPT plan (optional, for `gpt-*` models).** Do not copy `openai.json` from
+   the Mac: both machines would rotate one refresh token and log each other out.
+   Give the server its own session through an SSH tunnel. On the user's computer:
+   ```sh
+   ssh -L 1455:127.0.0.1:1455 <server>
+   ```
+   In that SSH session:
+   ```sh
+   cd /home/llmproxy/llm-proxy && sudo -u llmproxy node dist/cli.js openai login --port 1455
+   ```
+   The user opens the printed URL in the browser of the same computer.
+   Check: `sudo -u llmproxy node dist/cli.js status` shows `openaiLoggedIn true`.
 5. **systemd service.** Create `/etc/systemd/system/llm-proxy.service`:
    ```ini
    [Unit]
@@ -168,7 +190,8 @@ or install their own service, because two proxies fight over port 8787.
    Most SDKs (`openai` for Python and JS, LangChain, LiteLLM with the `openai/`
    prefix) read `OPENAI_BASE_URL` and `OPENAI_API_KEY`, or accept
    `base_url`/`baseURL` and `api_key`/`apiKey`. Models are `cpxopus`,
-   `cpxsonnet` and `cpxhaiku`. Outside Cursor, `claude-*` names also work.
+   `cpxsonnet` and `cpxhaiku`, and on a ChatGPT plan `cpxastra`, `cpxsol` and
+   `cpxluna`. Outside Cursor, `claude-*` and `gpt-*` names also work.
 3. Name the project: send the header `x-cpx-project: <repo-name>` with every
    request (most SDKs take default headers: `default_headers` in Python,
    `defaultHeaders` in JS). The proxy log then attributes token usage to it:
@@ -185,6 +208,27 @@ or install their own service, because two proxies fight over port 8787.
    The answer must be `GLOKAYA`, and the proxy log shows
    `POST /v1/chat/completions -> 200`.
 
+#### If the project uses `gpt-*` models
+
+Requires proxy version 0.6.0 and `openai login` on the machine that runs it.
+
+- **Shared limit.** Every call spends the owner's ChatGPT plan, the same limit as
+  their own ChatGPT and Codex use. Handle 429 in the project: the proxy neither
+  retries nor switches to Claude. The owner can set a cap at
+  <https://chatgpt.com/settings/usage>.
+- **No length cap, no temperature.** `max_tokens`, `temperature` and `top_p` are
+  dropped. Ask for short answers in the prompt.
+- **Data.** The project's prompts go to OpenAI instead of Anthropic.
+- **Who the access is for.** OpenAI gives it to open-source and locally run apps
+  used by the plan's owner. If the project serves other people, is paid or
+  hosted remotely, ask the user first: it needs
+  [OpenAI's approval](https://openai.com/form/sign-in-with-chatgpt-interest/). See the
+  [preview limitations](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations).
+- **Web search:** add `"web_search_options": {}` to a chat request; links come
+  back in `message.annotations`.
+- **`/v1/responses`** works in its native format. Send the whole conversation in
+  `input`: `previous_response_id` returns 400.
+
 ### Cursor
 
 Ask the user to do this (it is in Cursor's settings UI, Settings -> Models):
@@ -192,7 +236,8 @@ Ask the user to do this (it is in Cursor's settings UI, Settings -> Models):
 1. `OpenAI API Key` = `cpx_...`. Do not use the Anthropic field.
 2. `Override OpenAI Base URL` = `https://<public-host>/v1`: the ngrok URL from
    part A or the domain from part B. `127.0.0.1` does not work in Cursor.
-3. Add the models `cpxopus`, `cpxsonnet` and `cpxhaiku`, then pick one in chat.
+3. Add the models `cpxopus`, `cpxsonnet` and `cpxhaiku` (with a ChatGPT plan also
+   `cpxastra`, `cpxsol` and `cpxluna`), then pick one in chat.
 4. Check: a chat message adds `chat model=cpx... ` and `-> 200` lines to the
    proxy log (`~/.llm-proxy/logs/proxy.log` or `journalctl -u llm-proxy`).
    If the log does not change, Cursor did not use the proxy.

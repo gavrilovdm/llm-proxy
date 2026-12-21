@@ -55,6 +55,12 @@ function record(overrides: Partial<UsageRecord>): UsageRecord {
 }
 
 describe("dashboard", () => {
+  it("R25 links to ChatGPT usage settings", async () => {
+    const { url } = await start(() => new Response("ok"));
+    const page = await (await fetch(`${url}/dashboard`)).text();
+    expect(page).toMatch(/href="https:\/\/chatgpt\.com\/settings\/usage"[^>]*>Manage usage/);
+  });
+
   it("serves the page without a key, since it holds no data", async () => {
     const { url } = await start(completion);
     const response = await fetch(`${url}/dashboard`);

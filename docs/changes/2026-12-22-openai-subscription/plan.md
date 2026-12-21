@@ -89,3 +89,9 @@ Spec: [spec.md](spec.md)
 ## Departures
 
 - `src/openai/endpoints.ts`, `src/openai/oauth.ts` — адреса OpenAI и запрос токенов вынесены отдельно: ими пользуются и вход, и обновление, и выход
+- `src/openai/failure.ts` — единый вид ошибки OpenAI: статус, код, текст; нужен чату, `/v1/responses` и потоку
+- `src/openai/stream.ts` — отправка запроса и ожидание первого содержательного события, вынесены из `forward.ts`
+- `src/openai/native-response.ts` — обратный перевод `/v1/responses`: имена функций, сборка готового объекта
+- `tests/support/openai-proxy.ts` — запуск прокси с заглушкой для трёх тестовых файлов
+- `src/ports.ts` не изменился: вторая подписка использует существующий `TokenProvider`
+- Принудительный `tool_choice` по имени в namespace OpenAI не находит (живая проверка). Поведение для клиента сохранено без похода к владельцу: прокси отправляет только названную функцию и `tool_choice: required`, вживую работает на `gpt-6-luna`, `gpt-6.2-sol` и `gpt-6.3-astra`

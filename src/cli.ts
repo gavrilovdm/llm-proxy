@@ -6,7 +6,6 @@ import { ConfigError, OAuthError } from "./errors.js";
 import {
   applyClaudeCodePreset,
   FileConfigStore,
-  requireClientId,
 } from "./config.js";
 import { generateProxyKey, hashProxyKey } from "./keys.js";
 import { loadClaudeCodeCredentialsFromKeychain } from "./auth/claude-code.js";
@@ -26,7 +25,7 @@ import {
   systemBrowser,
   systemPrompt,
 } from "./adapters.js";
-import type { Config, Credentials } from "./ports.js";
+import type { Config, Credentials, TokenProvider } from "./ports.js";
 import { INSTALL_DIR, VERSION } from "./version.js";
 import * as service from "./service/launchd.js";
 import { updateCheckout } from "./service/update.js";
@@ -35,6 +34,9 @@ import { resolveBaseDir } from "./home.js";
 import { CHATGPT_USAGE_URL } from "./openai/endpoints.js";
 import { loginToOpenAi, logoutFromOpenAi } from "./openai/login.js";
 import { FileOpenAiSessionStore } from "./openai/session-file.js";
+import { OpenAiTokenProvider } from "./openai/token-provider.js";
+import { requireSession } from "./startup.js";
+import { statusReport } from "./status.js";
 
 /**
  * Command line entry point.
@@ -56,7 +58,7 @@ const program = new Command();
 program
   .name("llm-proxy")
   .description(
-    "Local Anthropic proxy backed by an OAuth session.",
+    "Local proxy to Claude and ChatGPT models backed by your subscriptions.",
   )
   .version(VERSION);
 
@@ -312,27 +314,12 @@ program
   .option("--json", "machine-readable output on stdout")
   .action(async (options: { json?: boolean }) => {
     const config = await configStore.load();
-    const credentials = await credentialStore.load();
-
-    const report = {
-      version: VERSION,
+    const report = statusReport({
       configDir: BASE_DIR,
-      clientIdConfigured: config.oauth.clientId !== null,
-      clientSecretConfigured: config.oauth.clientSecret !== null,
-      authorizationEndpoint: config.oauth.authorizationEndpoint,
-      tokenEndpoint: config.oauth.tokenEndpoint,
-      redirectUri: config.oauth.redirectUri,
-      scope: config.oauth.scope,
-      tokenRequestFormat: config.oauth.tokenRequestFormat,
-      authParams: config.oauth.authParams,
-      proxyKeyConfigured: config.proxyKeyHash !== null,
-      loggedIn: credentials !== null,
-      accessTokenExpiresAt: credentials
-        ? new Date(credentials.expiresAt).toISOString()
-        : null,
-      port: config.port,
-      upstream: config.upstream,
-    };
+      config,
+      claude: await credentialStore.load(),
+      openai: await openAiSessions.load(),
+    });
 
     if (options.json) {
       process.stdout.write(JSON.stringify(report, null, 2) + "\n");
@@ -340,7 +327,7 @@ program
     }
 
     for (const [key, value] of Object.entries(report)) {
-      consoleLogger.info(`${key.padEnd(22)} ${String(value)}`);
+      consoleLogger.info(`${key.padEnd(26)} ${String(value)}`);
     }
   });
 
@@ -356,28 +343,21 @@ async function runProxy(
     );
   }
 
-  const clientId = requireClientId(config);
-  const endpoints = await resolveEndpoints(config.oauth, fetchHttpClient);
-
-  const tokens = new RefreshingTokenProvider({
-    store: credentialStore,
+  const tokens = await claudeTokenProvider(config);
+  const openAiTokens = new OpenAiTokenProvider({
+    sessions: openAiSessions,
     http: fetchHttpClient,
     clock: systemClock,
-    clientId,
-    clientSecret: config.oauth.clientSecret,
-    tokenEndpoint: endpoints.tokenEndpoint,
-    tokenRequestFormat: config.oauth.tokenRequestFormat,
-    ...(process.platform === "darwin" ? { external: readClaudeCodeSession } : {}),
   });
 
   // Fail at startup rather than on the first request: a proxy that accepts a
   // connection and only then reports "not signed in" is much harder to debug.
-  await tokens.getAccessToken();
+  const subscriptions = await requireSession({ claude: tokens, openai: openAiTokens });
 
   const host = options.host ?? "127.0.0.1";
   if (host !== "127.0.0.1" && host !== "localhost") {
     consoleLogger.warn(
-      `Binding ${host}: anyone who can reach this port and holds the proxy key can use your Anthropic OAuth session.`,
+      `Binding ${host}: anyone who can reach this port and holds the proxy key can use your Claude and ChatGPT subscriptions.`,
     );
   }
 
@@ -386,6 +366,7 @@ async function runProxy(
   const running = await startProxyServer(
     {
       tokens,
+      openAiTokens,
       proxyKeyHash: config.proxyKeyHash,
       upstream: config.upstream,
       logger: consoleLogger,
@@ -397,6 +378,9 @@ async function runProxy(
 
   consoleLogger.info(`llm-proxy ${VERSION} listening on http://${host}:${running.port}`);
   consoleLogger.info(`Forwarding to ${config.upstream}`);
+  consoleLogger.info(
+    `Subscriptions: Claude ${subscriptions.claude ? "ready" : "not signed in"}, ChatGPT ${subscriptions.openai ? "ready" : "not signed in"}`,
+  );
   consoleLogger.info(`Dashboard: http://${host}:${running.port}/dashboard`);
 
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
@@ -407,6 +391,31 @@ async function runProxy(
         .then(() => process.exit(0));
     });
   }
+}
+
+async function claudeTokenProvider(config: Config): Promise<TokenProvider> {
+  const { clientId } = config.oauth;
+  if (!clientId) {
+    return {
+      getAccessToken: async () => {
+        throw new OAuthError(
+          "Not signed in to Claude. Run `llm-proxy import-claude-code` or `llm-proxy login`.",
+          "login_required",
+        );
+      },
+    };
+  }
+  const endpoints = await resolveEndpoints(config.oauth, fetchHttpClient);
+  return new RefreshingTokenProvider({
+    store: credentialStore,
+    http: fetchHttpClient,
+    clock: systemClock,
+    clientId,
+    clientSecret: config.oauth.clientSecret,
+    tokenEndpoint: endpoints.tokenEndpoint,
+    tokenRequestFormat: config.oauth.tokenRequestFormat,
+    ...(process.platform === "darwin" ? { external: readClaudeCodeSession } : {}),
+  });
 }
 
 /** Claude Code's current session; null when Keychain has none. */

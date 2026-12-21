@@ -52,10 +52,11 @@ fi
 
 STATUS="$(status_json)"
 
-if [ "$(printf '%s' "$STATUS" | field loggedIn)" != "true" ]; then
+if [ "$(printf '%s' "$STATUS" | field loggedIn)" != "true" ] \
+  && [ "$(printf '%s' "$STATUS" | field openaiLoggedIn)" != "true" ]; then
   say "no OAuth session stored — importing the one Claude Code uses"
   node "$CLI" import-claude-code \
-    || die "import failed. Sign in with \`claude\` on this machine first, then rerun."
+    || die "import failed. Sign in with \`claude\` on this machine first, or run \`node $CLI openai login\` for ChatGPT, then rerun."
   STATUS="$(status_json)"
 fi
 

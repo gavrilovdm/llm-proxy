@@ -185,6 +185,7 @@ td .dot { display: inline-block; width: 8px; height: 8px; border-radius: 2px; ma
       '<div class="seg" role="group" aria-label="Time range">' +
       ["24h", "7d", "30d"].map((r) => '<button type="button" data-range="' + r + '" aria-pressed="' + (r === range) + '">' + r + "</button>").join("") +
       '</div><div class="spacer"></div><span class="updated">updated ' + new Date().toLocaleTimeString() + "</span>" +
+      '<a class="linkbtn" href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">Manage usage (ChatGPT)</a>' +
       '<button type="button" class="linkbtn" data-forget>forget key</button></header>' +
       '<section class="tiles" aria-label="Totals">' +
       tile("Calls", full.format(t.calls), t.errors ? t.errors + " failed · " + errorShare + "%" : "no failures", false) +
