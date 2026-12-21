@@ -52,6 +52,12 @@ fi
 
 STATUS="$(status_json)"
 
+PROBLEM="$(printf '%s' "$STATUS" | field openaiSessionProblem)"
+if [ "$PROBLEM" != "null" ]; then
+  [ "$(printf '%s' "$STATUS" | field loggedIn)" = "true" ] || die "$PROBLEM"
+  say "ChatGPT is off: $PROBLEM"
+fi
+
 if [ "$(printf '%s' "$STATUS" | field loggedIn)" != "true" ] \
   && [ "$(printf '%s' "$STATUS" | field openaiLoggedIn)" != "true" ]; then
   say "no OAuth session stored — importing the one Claude Code uses"

@@ -167,6 +167,29 @@ describe("two subscriptions behind one proxy", () => {
     expect((await chat()).status).toBe(503);
   });
 
+  it("names the sign-in command when ChatGPT refuses the session", async () => {
+    const refusals = [
+      jsonResponse({ error: { code: "subscription_sharing_invalid_user", message: "Access was revoked." } }, 401),
+      sse([{ type: "response.failed", response: { error: { code: "subscription_sharing_invalid_user", message: "Access was revoked." } } }]),
+    ];
+    const { chat } = await startProxy({ handler: () => refusals.shift()! });
+    for (let call = 0; call < 2; call++) {
+      const response = await chat();
+      expect(response.status).toBe(401);
+      expect((await response.json()).error.message).toBe("Access was revoked. Sign in again: `llm-proxy openai login`.");
+    }
+  });
+
+  it("keeps the text of an OpenAI error out of the span", async () => {
+    const error = { code: "invalid_prompt", type: "invalid_request_error", message: "Refused: private prompt" };
+    const { chat } = await startProxy({ handler: () => jsonResponse({ error }, 400) });
+    expect((await (await chat()).json()).error.message).toBe("Refused: private prompt");
+    await tracerProvider.forceFlush();
+    const [span] = spans.getFinishedSpans();
+    expect(JSON.stringify([span!.attributes, span!.events, span!.status])).not.toContain("private prompt");
+    expect(span!.events[0]!.attributes).toMatchObject({ "exception.message": "OpenAI call failed: 400 invalid_prompt" });
+  });
+
   it("R21 surfaces failures before and after the first chunk", async () => {
     const early = await startProxy({
       handler: () => sse([created, { type: "error", error: { type: "invalid_request_error", message: "Bad input." } }]),
@@ -254,6 +277,21 @@ describe("two subscriptions behind one proxy", () => {
     expect(await list(null)).toEqual([...claude, "gpt-6.2-sol", "cpxsol"]);
     expect(await list("openai")).toEqual(claude);
     expect(await list("claude")).toEqual(["gpt-6.2-sol", "cpxsol"]);
+  });
+
+  it("logs why the Claude models are missing, but not a missing sign-in", async () => {
+    const gptOnly = { models: [{ slug: "gpt-6-luna", visibility: "list" }] };
+    const handler = (request: Request) =>
+      request.url.startsWith("https://api.openai.com") ? jsonResponse(gptOnly) : jsonResponse({}, 529);
+    const warnings = async (claudeTokens?: TokenProvider) => {
+      const { send, lines } = await startProxy({ handler, ...(claudeTokens ? { claudeTokens } : {}) });
+      expect((await send("/v1/models")).status).toBe(200);
+      return lines.filter((line) => line.startsWith("Claude models unavailable"));
+    };
+    const rejecting = (error: Error): TokenProvider => ({ getAccessToken: () => Promise.reject(error) });
+    expect(await warnings()).toEqual(["Claude models unavailable: HTTP 529"]);
+    expect(await warnings(rejecting(new Error("refresh failed")))).toEqual(["Claude models unavailable: refresh failed"]);
+    expect(await warnings(rejecting(new OAuthError("Not signed in.", "login_required")))).toEqual([]);
   });
 
   it("R23 does not wait for an OpenAI session that hangs", async () => {

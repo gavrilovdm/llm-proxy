@@ -354,14 +354,20 @@ async function forwardModelList(
       data: [...(claude.models.data ?? []), ...claudeAliases(), ...openAiEntries],
     });
   } else if (openAiEntries.length) {
+    const reason = "refused" in claude ? `HTTP ${claude.refused.status}` : describe(claude.error);
+    if (!isLoginRequired(claude)) options.logger.warn(`Claude models unavailable: ${reason}`);
     writeJson(response, 200, { object: "list", data: openAiEntries });
   } else if ("refused" in claude) {
     await pipeUpstream(response, claude.refused);
-  } else if (claude.error instanceof OAuthError && claude.error.code === "login_required") {
-    writeError(response, 401, "authentication_error", claude.error.message);
+  } else if (isLoginRequired(claude)) {
+    writeError(response, 401, "authentication_error", describe(claude.error));
   } else {
     throw claude.error;
   }
+}
+
+function isLoginRequired(result: object): boolean {
+  return "error" in result && result.error instanceof OAuthError && result.error.code === "login_required";
 }
 
 async function fetchClaudeModels(
