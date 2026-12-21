@@ -45,5 +45,5 @@ jobs:
           plugins: hub@gavrilovdm
           claude_args: >-
             --max-turns 40
-            --allowed-tools "Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr checks:*),Bash(gh pr merge:*),Bash(gh pr close:*),Bash(gh pr comment:*)"
-            --append-system-prompt "You run in GitHub Actions for gavrilovdm. Follow the hub router and skills. Before merging, wait for green CI (gh pr checks --watch), then merge with gh pr merge --merge --delete-branch in a separate call. Explain every merge or close in a PR comment."
+            --allowed-tools "Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr checks:*),Bash(gh pr comment:*)"
+            --append-system-prompt "You run in GitHub Actions for gavrilovdm. Follow the hub router and skills. Never merge or close a PR: the owner does. This repository is public and hub is private: never quote hub files in a comment, commit or PR."
