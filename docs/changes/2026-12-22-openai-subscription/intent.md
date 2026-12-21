@@ -2,7 +2,7 @@
 
 - **Requested by:** владелец, [issue #14](https://github.com/gavrilovdm/llm-proxy/issues/14)
 - **Date:** 2026-12-22
-- **Status:** draft
+- **Status:** accepted
 
 ## Problem
 
@@ -32,7 +32,12 @@
 - Только официальный доступ OpenAI к подписке: [ChatGPT plan usage in your open-source app](https://developers.openai.com/siwc/token-sharing-open-source). Без внутренних адресов ChatGPT и без выдачи себя за Codex.
 - Этот доступ находится в режиме preview и [не принимает часть параметров](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations), например `temperature` и `max_output_tokens`.
 - Токены OpenAI хранятся не слабее токенов Claude: только на машине владельца, не попадают в логи, трейсы и git.
+- К `gpt-*` допускаются все подключённые проекты, отдельного списка нет (решение владельца, 2026-12-22):
+
+  > я думаю можно пустить все проекты, т.к. все-равно чтобы юзать llm-proxy нужно его подключить в проект, а там уже по инструкции будут добавлено имя проекта если надо и прочие нюансы
+
+  Поэтому `AGENT_SETUP.md` должен говорить при подключении проекта: как указать имя проекта, что лимит ChatGPT общий с владельцем и что доступ OpenAI рассчитан на open-source и локально запущенные приложения.
 
 ## Open questions
 
-- Q1: могут ли пользоваться подпиской ChatGPT проекты, у которых есть посторонние пользователи? → владелец, вопрос задан в PR
+Нет.
