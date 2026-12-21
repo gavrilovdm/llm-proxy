@@ -38,6 +38,8 @@ export function prepareResponsesRequest(request: Record<string, unknown>): Prepa
     }
   }
 
+  if (request.tools && !Array.isArray(request.tools)) throw invalidRequest("tools must be a list.", "tools");
+
   const { model, input, tools, tool_choice: toolChoice, ...rest } = request;
   for (const field of ["previous_response_id", "conversation", "background", "store", "stream"]) delete rest[field];
   const dropped = UNSUPPORTED.filter((field) => rest[field] !== undefined && rest[field] !== null);
@@ -58,7 +60,8 @@ export function prepareResponsesRequest(request: Record<string, unknown>): Prepa
 
 export function normalizeInput(input: unknown): unknown[] {
   if (typeof input === "string") return [{ role: "user", content: input }];
-  if (!Array.isArray(input)) return [];
+  if (input === undefined || input === null) return [];
+  if (!Array.isArray(input)) throw invalidRequest("input must be text or a list.", "input");
   return input.map((item: unknown) => {
     if (typeof item === "string") return { role: "user", content: item };
     const message = item as { role?: string } | null;

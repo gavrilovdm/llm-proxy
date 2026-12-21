@@ -29,7 +29,7 @@ field() {
   ' "$1"
 }
 
-status_json() { node "$CLI" status --json 2>/dev/null || echo '{}'; }
+status_json() { node "$CLI" status --json || die "cannot read the proxy state, see the message above"; }
 
 command -v node >/dev/null || die "node is not on PATH"
 

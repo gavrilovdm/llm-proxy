@@ -168,7 +168,15 @@ async function forward(
   };
 
   if (method.toUpperCase() === "POST" && isOpenAiResponsesPath(url.pathname)) {
-    await forwardResponses((await readJson(request)) as Record<string, unknown>, request, response, openAi);
+    const native = await readJson(request).catch((error: unknown) => {
+      if (error instanceof SyntaxError) return null;
+      throw error;
+    });
+    if (typeof native !== "object" || native === null) {
+      writeError(response, 400, "invalid_request_error", "The request body must be a JSON object.");
+      return;
+    }
+    await forwardResponses(native as Record<string, unknown>, request, response, openAi);
     return;
   }
 

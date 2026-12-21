@@ -39,6 +39,7 @@ export interface ResponseObject {
 export interface ResponseEvent {
   type: string;
   output_index?: number;
+  content_index?: number;
   item_id?: string;
   item?: OutputItem;
   delta?: string;
@@ -90,7 +91,12 @@ function parseBlock(block: string): ResponseEvent | null {
     .filter((line) => line.startsWith("data:"))
     .map((line) => line.slice("data:".length).trim())
     .join("\n");
-  return data && data !== "[DONE]" ? (JSON.parse(data) as ResponseEvent) : null;
+  if (!data || data === "[DONE]") return null;
+  try {
+    return JSON.parse(data) as ResponseEvent;
+  } catch {
+    throw new OpenAiFailure(502, { message: "OpenAI sent an event that cannot be read." });
+  }
 }
 
 export function toTokenUsage(usage: OpenAiUsage | undefined): TokenUsage {

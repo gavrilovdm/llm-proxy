@@ -24,7 +24,8 @@ export class ChatTranslator {
   private readonly skippedItems = new Set<number>();
   private refusal = "";
   private currentMessage: number | null = null;
-  private messageStart = 0;
+  private currentPart: number | null = null;
+  private partStart = 0;
   private started = false;
   private finishReason = "stop";
   private rawUsage: OpenAiUsage | undefined;
@@ -79,7 +80,9 @@ export class ChatTranslator {
         }
         return event.item?.type === "function_call" ? [this.startToolCall(index, event)] : [];
       case "response.output_text.delta":
-        return this.skippedItems.has(index) || !event.delta ? [] : [this.appendText(index, event.delta)];
+        return this.skippedItems.has(index) || !event.delta
+          ? []
+          : [this.appendText(index, event.content_index ?? 0, event.delta)];
       case "response.output_text.annotation.added":
         return this.skippedItems.has(index) || event.annotation?.type !== "url_citation"
           ? []
@@ -96,13 +99,17 @@ export class ChatTranslator {
     }
   }
 
-  private appendText(index: number, delta: string): Record<string, unknown> {
+  private appendText(index: number, part: number, delta: string): Record<string, unknown> {
     let content = delta;
     if (this.currentMessage !== index) {
       const separator = this.text ? "\n\n" : "";
       this.currentMessage = index;
-      this.messageStart = this.text.length + separator.length;
+      this.currentPart = null;
       content = separator + delta;
+    }
+    if (this.currentPart !== part) {
+      this.currentPart = part;
+      this.partStart = this.text.length + content.length - delta.length;
     }
     this.text += content;
     return this.withRole({ content });
@@ -114,8 +121,8 @@ export class ChatTranslator {
       type,
       url_citation: {
         ...source,
-        start_index: source.start_index + this.messageStart,
-        end_index: source.end_index + this.messageStart,
+        start_index: source.start_index + this.partStart,
+        end_index: source.end_index + this.partStart,
       },
     };
     this.annotations.push(annotation);

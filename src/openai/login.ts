@@ -3,9 +3,9 @@ import { buildAuthorizationUrl } from "../auth/oauth.js";
 import { generatePkcePair, generateState } from "../auth/pkce.js";
 import { OAuthError } from "../errors.js";
 import type { Browser, Clock, HttpClient, Logger } from "../ports.js";
-import { OPENAI_API_URL, OPENAI_AUTHORIZE_URL, OPENAI_ISSUER, OPENAI_REVOKE_URL } from "./endpoints.js";
+import { OPENAI_API_URL, OPENAI_AUTHORIZE_URL, OPENAI_ISSUER } from "./endpoints.js";
 import { validateIdToken } from "./id-token.js";
-import { requestOpenAiTokens } from "./oauth.js";
+import { requestOpenAiTokens, revokeOpenAiToken } from "./oauth.js";
 import { newOpenAiSession, type OpenAiSession, type OpenAiSessionStore } from "./session-file.js";
 
 export const PLAN_SCOPE = "chatgpt.tokens.use.direct";
@@ -13,7 +13,6 @@ const SCOPES = `openid profile email offline_access resource.invoke ${PLAN_SCOPE
 const REGISTRATION_CLIENT_ID = "dynamic_agent_client";
 const APP_NAME = "llm-proxy";
 const CALLBACK_PATH = "/auth/callback";
-const REVOKE_ATTEMPTS = 3;
 
 export interface OpenAiLoginDeps {
   http: HttpClient;
@@ -81,7 +80,8 @@ export async function loginToOpenAi(
     }
     const scopes = grant.scopes ?? [];
     if (!scopes.includes(PLAN_SCOPE)) {
-      await deps.sessions.save({ ...known, clientId, account });
+      const latest = (await deps.sessions.load()) ?? known;
+      await deps.sessions.save({ ...latest, clientId, account });
       throw new OAuthError(
         `ChatGPT plan usage was not allowed (missing permission ${PLAN_SCOPE}). Sign in again and allow it.`,
         "plan_scope_missing",
@@ -114,7 +114,7 @@ export async function logoutFromOpenAi(
   await deps.sessions.save({ ...session, tokens: null });
   const { refreshToken } = session.tokens;
   if (!refreshToken || !session.clientId) return { revoked: false };
-  return { revoked: await revoke(refreshToken, session.clientId, deps.http) };
+  return { revoked: await revokeOpenAiToken(refreshToken, session.clientId, deps.http) };
 }
 
 async function loadOrCreateSession(sessions: OpenAiSessionStore): Promise<OpenAiSession> {
@@ -139,26 +139,4 @@ function issuedClientId(callback: URLSearchParams, known: OpenAiSession): string
     throw new OAuthError("OpenAI did not register the app: the response has no client id.", "registration_incomplete");
   }
   return clientId;
-}
-
-async function revoke(refreshToken: string, clientId: string, http: HttpClient): Promise<boolean> {
-  for (let attempt = 0; attempt < REVOKE_ATTEMPTS; attempt++) {
-    const status = await http
-      .send(
-        new Request(OPENAI_REVOKE_URL, {
-          method: "POST",
-          headers: { "content-type": "application/x-www-form-urlencoded" },
-          body: new URLSearchParams({
-            token: refreshToken,
-            token_type_hint: "refresh_token",
-            client_id: clientId,
-          }).toString(),
-        }),
-      )
-      .then((response) => response.status)
-      .catch(() => null);
-    if (status === 200) return true;
-    if (status !== null && status < 500) return false;
-  }
-  return false;
 }

@@ -1,4 +1,4 @@
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -74,25 +74,39 @@ describe("ChatGPT session", () => {
 
   it("R8 picks up login and logout without a restart", async () => {
     const clock = fakeClock();
-    const sessions = memorySessions();
+    directory = await mkdtemp(join(tmpdir(), "llm-proxy-openai-"));
+    const sessions = new FileOpenAiSessionStore(directory);
     const provider = new OpenAiTokenProvider({ sessions, http: stubHttp(refreshed), clock });
     await expect(provider.getAccessToken()).rejects.toMatchObject({ code: "login_required" });
 
     await sessions.save(signedInSession(clock.now() + HOUR));
     expect(await provider.getAccessToken()).toBe("openai-access-1");
 
-    await sessions.save({ ...sessions.current!, tokens: null });
+    await sessions.save({ ...(await sessions.load())!, tokens: null });
     await expect(provider.getAccessToken()).rejects.toMatchObject({ code: "login_required" });
   });
 
   it("R8 does not bring back a session signed out during a refresh", async () => {
     const clock = fakeClock();
     const sessions = memorySessions(signedInSession(clock.now() - 1));
-    const http = stubHttp(async () => {
+    const http = stubHttp(async (request) => {
+      if (request.url.endsWith("/revoke")) return new Response(null, { status: 200 });
       await sessions.save({ ...sessions.current!, tokens: null });
       return refreshed();
     });
-    await new OpenAiTokenProvider({ sessions, http, clock }).getAccessToken();
+    await expect(new OpenAiTokenProvider({ sessions, http, clock }).getAccessToken()).rejects.toMatchObject({
+      code: "login_required",
+    });
     expect(sessions.current?.tokens).toBeNull();
+    expect(new URLSearchParams(await http.requests[1]!.text()).get("token")).toBe("openai-refresh-2");
+  });
+
+  it("R10 treats a damaged session file as signed out", async () => {
+    directory = await mkdtemp(join(tmpdir(), "llm-proxy-openai-"));
+    const sessions = new FileOpenAiSessionStore(directory);
+    await writeFile(sessions.path, "{");
+    await expect(
+      new OpenAiTokenProvider({ sessions, http: stubHttp(refreshed), clock: fakeClock() }).getAccessToken(),
+    ).rejects.toMatchObject({ code: "login_required", message: expect.stringContaining("damaged") });
   });
 });

@@ -179,8 +179,9 @@ describe("chat completions on a ChatGPT plan", () => {
         sse([
           created,
           ...textEvents(["Searching."], 0, "commentary"),
-          { type: "response.output_text.delta", output_index: 1, delta: "See nodejs" },
-          { type: "response.output_text.annotation.added", output_index: 1, annotation: citation },
+          { type: "response.output_text.delta", output_index: 1, content_index: 0, delta: "Hm. " },
+          { type: "response.output_text.delta", output_index: 1, content_index: 1, delta: "See nodejs" },
+          { type: "response.output_text.annotation.added", output_index: 1, content_index: 1, annotation: citation },
           completed(),
         ]),
     });
@@ -192,10 +193,10 @@ describe("chat completions on a ChatGPT plan", () => {
     };
     const { message } = (await (await chat(options)).json()).choices[0];
     const expected = [
-      { type: "url_citation", url_citation: { start_index: 16, end_index: 21, title: "Node.js", url: "https://nodejs.org" } },
+      { type: "url_citation", url_citation: { start_index: 20, end_index: 25, title: "Node.js", url: "https://nodejs.org" } },
     ];
     expect(message.annotations).toEqual(expected);
-    expect(message.content.slice(16, 21)).toBe("nodej");
+    expect(message.content.slice(20, 25)).toBe("nodej");
     expect((await http.requests[0]!.json()).tools).toEqual([
       { type: "web_search", search_context_size: "low", user_location: { type: "approximate", country: "PT" } },
     ]);

@@ -256,6 +256,36 @@ describe("two subscriptions behind one proxy", () => {
     expect(await list("claude")).toEqual(["gpt-6.2-sol", "cpxsol"]);
   });
 
+  it("R23 does not wait for an OpenAI session that hangs", async () => {
+    const { send } = await startProxy({
+      handler: () => jsonResponse({ data: [{ id: "claude-opus-5" }] }),
+      openAiTokens: { getAccessToken: () => new Promise(() => {}) },
+    });
+    const { data } = await (await send("/v1/models")).json();
+    expect(data[0].id).toBe("claude-opus-5");
+  }, 8_000);
+
+  it("R4 keeps an unreadable answer out of the log", async () => {
+    const { chat, lines } = await startProxy({ handler: () => new Response('data: {"delta":"private answer\n\n') });
+    expect((await chat()).status).toBe(502);
+    expect(lines.join("\n")).not.toContain("private answer");
+  });
+
+  it("R20 answers 400 to a malformed request", async () => {
+    const { chat, send, http } = await startProxy();
+    const native = { model: "gpt-6-luna", input: "hi" };
+    const answers = [
+      await chat({ messages: [null] }),
+      await chat({ tools: {} }),
+      await send("/v1/responses", { ...native, tools: {} }),
+      await send("/v1/responses", { ...native, input: {} }),
+      await send("/v1/responses", null),
+      await send("/v1/responses", native, { body: "{" }),
+    ];
+    expect(answers.map((answer) => answer.status)).toEqual([400, 400, 400, 400, 400, 400]);
+    expect(http.requests).toHaveLength(0);
+  });
+
   it("R24 records gpt calls in the journal, log and span", async () => {
     const { chat, send, records, lines } = await startProxy();
     await (await chat({ model: "cpxluna" })).text();

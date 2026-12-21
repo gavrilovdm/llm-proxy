@@ -2,7 +2,7 @@ import { EXPIRY_SKEW_MS } from "../auth/token-provider.js";
 import { OAuthError } from "../errors.js";
 import type { Clock, HttpClient, TokenProvider } from "../ports.js";
 import { OPENAI_LOGIN_COMMAND } from "./endpoints.js";
-import { requestOpenAiTokens } from "./oauth.js";
+import { requestOpenAiTokens, revokeOpenAiToken } from "./oauth.js";
 import type { OpenAiSession, OpenAiSessionStore } from "./session-file.js";
 
 const TERMINAL_REFRESH_ERRORS = new Set([
@@ -48,13 +48,16 @@ export class OpenAiTokenProvider implements TokenProvider {
         this.deps.http,
         this.deps.clock,
       );
-      await this.replaceTokens(tokens.refreshToken, {
+      const refreshToken = grant.refreshToken ?? tokens.refreshToken;
+      const current = await this.replaceTokens(tokens.refreshToken, {
         accessToken: grant.accessToken,
-        refreshToken: grant.refreshToken ?? tokens.refreshToken,
+        refreshToken,
         scopes: grant.scopes ?? tokens.scopes,
         expiresAt: grant.expiresAt,
       });
-      return grant.accessToken;
+      if (current) return current.accessToken;
+      await revokeOpenAiToken(refreshToken, session.clientId, this.deps.http);
+      throw loginRequired("Signed out of ChatGPT.");
     } catch (error) {
       if (!(error instanceof OAuthError) || !TERMINAL_REFRESH_ERRORS.has(error.code)) throw error;
       await this.replaceTokens(tokens.refreshToken, null);
@@ -62,10 +65,11 @@ export class OpenAiTokenProvider implements TokenProvider {
     }
   }
 
-  private async replaceTokens(usedRefreshToken: string, tokens: OpenAiSession["tokens"]): Promise<void> {
+  private async replaceTokens(usedRefreshToken: string, tokens: OpenAiSession["tokens"]): Promise<OpenAiSession["tokens"]> {
     const latest = await this.deps.sessions.load();
-    if (latest?.tokens?.refreshToken !== usedRefreshToken) return;
+    if (latest?.tokens?.refreshToken !== usedRefreshToken) return latest?.tokens ?? null;
     await this.deps.sessions.save({ ...latest, tokens });
+    return tokens;
   }
 }
 

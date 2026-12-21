@@ -6,7 +6,7 @@ import { prepareChatRequest, wantsJson, type ChatRequest } from "./chat-request.
 import { ChatTranslator } from "./chat-response.js";
 import { OPENAI_API_URL } from "./endpoints.js";
 import type { ResponseEvent } from "./events.js";
-import { OpenAiFailure } from "./failure.js";
+import { invalidRequest, OpenAiFailure } from "./failure.js";
 import { resolveOpenAiModel, toModelEntries, type ModelEntry } from "./models.js";
 import { NativeResponse } from "./native-response.js";
 import { prepareResponsesRequest, type PreparedRequest } from "./responses-request.js";
@@ -77,11 +77,19 @@ export async function forwardResponses(
 }
 
 export async function listOpenAiModels(upstream: OpenAiUpstream): Promise<ModelEntry[]> {
+  const deadline = AbortSignal.timeout(MODEL_LIST_TIMEOUT_MS);
+  const expired = new Promise<never>((_resolve, reject) => {
+    deadline.addEventListener("abort", () => reject(deadline.reason));
+  });
+  return Promise.race([fetchModels(upstream, deadline), expired]);
+}
+
+async function fetchModels(upstream: OpenAiUpstream, signal: AbortSignal): Promise<ModelEntry[]> {
   const accessToken = await openAiAccessToken(upstream.tokens);
   const response = await upstream.http.send(
     new Request(`${OPENAI_API_URL}/models`, {
       headers: { authorization: `Bearer ${accessToken}` },
-      signal: AbortSignal.timeout(MODEL_LIST_TIMEOUT_MS),
+      signal,
     }),
   );
   if (!response.ok) throw new Error(`OpenAI answered HTTP ${response.status} to the model list.`);
@@ -112,7 +120,7 @@ async function forwardCall(
   const reply = call.reply();
 
   try {
-    const { body, dropped } = call.prepare();
+    const { body, dropped } = prepare(call);
     if (dropped.length) context.logger.info(`dropped model=${call.model} parameters=${dropped.join(",")}`);
     for await (const event of await openResponseStream(body, context, controller.signal)) {
       const frames = reply.frames(event);
@@ -130,6 +138,15 @@ async function forwardCall(
   if (call.stream) response.end(reply.closing);
   else writeJson(response, 200, reply.body());
   record.succeed(reply.usage, reply.text);
+}
+
+function prepare(call: Call): PreparedRequest {
+  try {
+    return call.prepare();
+  } catch (error) {
+    if (error instanceof TypeError) throw invalidRequest("The request body has a field of the wrong type.", "body");
+    throw error;
+  }
 }
 
 function chatReply(chat: ChatRequest): Reply {

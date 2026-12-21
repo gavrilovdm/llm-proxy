@@ -2,6 +2,7 @@ import { createPublicKey, verify, type JsonWebKey } from "node:crypto";
 import { OAuthError } from "../errors.js";
 import type { Clock, HttpClient } from "../ports.js";
 import { OPENAI_ISSUER, OPENAI_JWKS_URL } from "./endpoints.js";
+import { AUTH_TIMEOUT_MS } from "./oauth.js";
 import type { OpenAiAccount } from "./session-file.js";
 
 type Jwk = JsonWebKey & { kid?: string };
@@ -47,7 +48,10 @@ export async function validateIdToken(
 }
 
 async function fetchKeys(http: HttpClient): Promise<Jwk[]> {
-  const response = await http.send(new Request(OPENAI_JWKS_URL, { headers: { accept: "application/json" } }));
+  const response = await http.send(new Request(OPENAI_JWKS_URL, {
+      headers: { accept: "application/json" },
+      signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
+    }));
   if (!response.ok) {
     throw new OAuthError(`Could not load OpenAI's signing keys (HTTP ${response.status}).`, "jwks_unavailable");
   }

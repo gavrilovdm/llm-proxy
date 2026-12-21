@@ -13,6 +13,7 @@ interface Attempt {
   token?: { forged?: boolean; alg?: string };
   scope?: string;
   callback?: Record<string, string>;
+  whileBrowserIsOpen?: (sessions: ReturnType<typeof memorySessions>) => void;
 }
 
 async function attemptLogin(attempt: Attempt = {}) {
@@ -48,6 +49,7 @@ async function attemptLogin(attempt: Attempt = {}) {
       browser: {
         open: async (url) => {
           authorizeUrl = new URL(url);
+          attempt.whileBrowserIsOpen?.(sessions);
           const back = new URL(authorizeUrl.searchParams.get("redirect_uri")!);
           back.search = new URLSearchParams({
             code: "code-1",
@@ -127,6 +129,18 @@ describe("ChatGPT sign-in", () => {
     expect(sessions.current?.clientId).toBe("oaiapp_1");
   });
 
+  it("R3 keeps tokens refreshed while the browser was open", async () => {
+    const refreshed = { ...signedInSession(clock.now()).tokens!, refreshToken: "openai-refresh-2" };
+    const { sessions } = await attemptLogin({
+      stored: signedInSession(clock.now()),
+      scope: "openid",
+      whileBrowserIsOpen: (store) => {
+        store.current = { ...store.current!, tokens: refreshed };
+      },
+    });
+    expect(sessions.current?.tokens).toEqual(refreshed);
+  });
+
   it("R7 revokes on logout and says when it could not", async () => {
     const confirmed = memorySessions(signedInSession(clock.now()));
     const http = stubHttp(() => new Response(null, { status: 200 }));
@@ -139,6 +153,11 @@ describe("ChatGPT sign-in", () => {
       client_id: "oaiapp_1",
     });
     expect(confirmed.current).toMatchObject({ tokens: null, clientId: "oaiapp_1", hostId: "urn:uuid:host-1" });
+
+    const rejected = memorySessions(signedInSession(clock.now()));
+    const refusing = stubHttp(() => new Response(null, { status: 400 }));
+    expect(await logoutFromOpenAi({ http: refusing, sessions: rejected })).toEqual({ revoked: false });
+    expect(rejected.current?.tokens).toBeNull();
 
     const unconfirmed = memorySessions(signedInSession(clock.now()));
     const offline = stubHttp(() => {

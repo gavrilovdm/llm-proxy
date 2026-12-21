@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ensureDir, isNotFound, writeFileAtomic } from "../config.js";
+import { OAuthError } from "../errors.js";
+import { OPENAI_LOGIN_COMMAND } from "./endpoints.js";
 
 export interface OpenAiTokens {
   accessToken: string;
@@ -65,7 +67,7 @@ function parseSession(raw: string, path: string): OpenAiSession {
     parsed = null;
   }
   if (typeof parsed?.hostId !== "string") {
-    throw new Error(`${path} is damaged. Delete it and run \`llm-proxy openai login\`.`);
+    throw new OAuthError(`${path} is damaged. Delete it and run \`${OPENAI_LOGIN_COMMAND}\`.`, "login_required");
   }
   return {
     hostId: parsed.hostId,

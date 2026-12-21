@@ -1,8 +1,10 @@
 import { OAuthError } from "../errors.js";
 import type { Clock, HttpClient } from "../ports.js";
-import { OPENAI_API_URL, OPENAI_TOKEN_URL } from "./endpoints.js";
+import { OPENAI_API_URL, OPENAI_REVOKE_URL, OPENAI_TOKEN_URL } from "./endpoints.js";
 
 const DEFAULT_LIFETIME_SECONDS = 3600;
+const REVOKE_ATTEMPTS = 3;
+export const AUTH_TIMEOUT_MS = 15_000;
 
 export interface OpenAiTokenGrant {
   accessToken: string;
@@ -32,6 +34,7 @@ export async function requestOpenAiTokens(
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
       body: new URLSearchParams({ ...grant, resource: OPENAI_API_URL }).toString(),
+      signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
     }),
   );
   const payload = (await response.json().catch(() => ({}))) as TokenPayload;
@@ -53,4 +56,27 @@ export async function requestOpenAiTokens(
     scopes: payload.scope?.split(" ").filter(Boolean) ?? null,
     expiresAt: clock.now() + (payload.expires_in ?? DEFAULT_LIFETIME_SECONDS) * 1000,
   };
+}
+
+export async function revokeOpenAiToken(refreshToken: string, clientId: string, http: HttpClient): Promise<boolean> {
+  for (let attempt = 0; attempt < REVOKE_ATTEMPTS; attempt++) {
+    const status = await http
+      .send(
+        new Request(OPENAI_REVOKE_URL, {
+          method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({
+            token: refreshToken,
+            token_type_hint: "refresh_token",
+            client_id: clientId,
+          }).toString(),
+          signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
+        }),
+      )
+      .then((response) => response.status)
+      .catch(() => null);
+    if (status === 200) return true;
+    if (status !== null && status < 500) return false;
+  }
+  return false;
 }
