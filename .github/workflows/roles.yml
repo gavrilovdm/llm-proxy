@@ -8,7 +8,7 @@ on:
   issue_comment:
     types: [created]
   workflow_run:
-    workflows: [Plan check, Process check, Claude Code Review]
+    workflows: [Tests, Plan check, Process check, Claude Code Review]
     types: [completed]
 
 permissions:
@@ -113,6 +113,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: python3 "$WATCH" alive --number "$NUMBER" --run-id "${{ github.run_id }}"
+      - name: Thread is still trusted
+        if: steps.attempts.outputs.go == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+        run: python3 "$ROLE_CHECK" trusted "$NUMBER"
       - uses: anthropics/claude-code-action@v1
         if: steps.attempts.outputs.go == 'true'
         with:
@@ -297,6 +303,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: python3 "$WATCH" alive --number "$NUMBER" --run-id "${{ github.run_id }}"
+      - name: Thread is still trusted
+        if: steps.ready.outputs.go == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+        run: python3 "$ROLE_CHECK" trusted "$NUMBER"
       - uses: anthropics/claude-code-action@v1
         if: steps.ready.outputs.go == 'true'
         with:
@@ -478,6 +490,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: python3 "$WATCH" alive --number "$NUMBER" --run-id "${{ github.run_id }}"
+      - name: Thread is still trusted
+        if: steps.attempts.outputs.go == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+        run: python3 "$ROLE_CHECK" trusted "$NUMBER"
       - uses: anthropics/claude-code-action@v1
         if: steps.attempts.outputs.go == 'true'
         with:
@@ -639,6 +657,12 @@ jobs:
             echo "OTEL_LOG_TOOL_DETAILS=1"
             echo "OTEL_RESOURCE_ATTRIBUTES=service.name=roles,langfuse.environment=ci,langfuse.session.id=${{ github.repository }}#$NUMBER,langfuse.trace.tags=analyst,role=analyst,task=$NUMBER,run_id=${{ github.run_id }}"
           } >> "$GITHUB_ENV"
+      - name: Thread is still trusted
+        if: steps.attempts.outputs.go == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+        run: python3 "$ROLE_CHECK" trusted "$NUMBER"
       - uses: anthropics/claude-code-action@v1
         if: steps.attempts.outputs.go == 'true'
         with:

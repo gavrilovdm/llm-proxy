@@ -55,12 +55,13 @@ def public_summary(messages):
     if not results:
         return []
     r = results[-1]
-    limit = LIMIT_LINE.search(str(r.get("result", ""))) if r.get("is_error") else None
+    limit = LIMIT_LINE.search(str(r.get("result", "")))
+    text = limit.group(0)[:WARNING_LENGTH] if limit else "usage limit"
     kept = ("type", "subtype", "is_error", "num_turns", "duration_ms", "total_cost_usd", "usage", "subagent_stats")
     return [{
         **{key: r[key] for key in kept if key in r},
         "permission_denials": [{} for _ in r.get("permission_denials") or []],
-        "result": limit.group(0)[:WARNING_LENGTH] if limit else "",
+        "result": text if _failure(r) == "usage-limit" else "",
     }]
 
 

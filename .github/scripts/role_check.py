@@ -442,7 +442,10 @@ def resolve_task(gh, number):
     return Resolution(task, thread, _find_card(gh, task))
 
 
-REFERENCE = re.compile(r"(?<![\w/])#(\d+)\b")
+def _references(text):
+    repo = re.escape(os.environ["GITHUB_REPOSITORY"])
+    forms = rf"(?:(?<![\w/])#|\bGH-|\b{repo}#|\b{repo}/(?:issues|pull)/)(\d+)\b"
+    return set(re.findall(forms, text or "", re.I))
 
 
 def _thread_items(gh, number):
@@ -461,7 +464,7 @@ def _thread_items(gh, number):
 
 def outsiders(gh, number, owner):
     items = _thread_items(gh, number)
-    linked = set(REFERENCE.findall((items[0].get("body") if items else None) or "")) - {str(number)}
+    linked = {n for i in items for n in _references(i.get("body"))} - {str(number)}
     for other in sorted(linked, key=int):
         items += _thread_items(gh, other)
     return sorted({(i.get("user") or {}).get("login") or "a deleted account" for i in items
