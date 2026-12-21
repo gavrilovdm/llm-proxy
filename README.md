@@ -110,7 +110,7 @@ Current models, checked on 2026-12-22:
 
 | Claude model | Alias | Use it for | Forced tool calls |
 | --- | --- | --- | --- |
-| `claude-fable-5-2` | | the hardest reasoning, long agent runs | asked in words, >= 0.6.1 |
+| `claude-fable-5-2` | | the hardest reasoning, long agent runs; needs usage credits | asked in words, >= 0.6.1 |
 | `claude-opus-5-6` | | Anthropic's default choice for most work | asked in words, >= 0.6.1 |
 | `claude-sonnet-5-6` | | the same at half the API price of Opus | asked in words, >= 0.6.1 |
 | `claude-haiku-5-5` | `cpxhaiku` | cheap, frequent calls | yes |
@@ -118,7 +118,8 @@ Current models, checked on 2026-12-22:
 | `claude-sonnet-5-5` | `cpxsonnet` | the previous Sonnet | asked in words |
 
 `response_format` uses a forced tool, so the last column applies to it too.
-`claude-fable-5` answered 429 "Usage credits are required" on a Claude plan.
+Fable models need usage credits on top of the Claude plan; without them they
+answer 429 "Usage credits are required".
 `claude-opus-4-5` retires on 2027-01-22. Details:
 [models](https://platform.claude.com/docs/en/about-claude/models/overview),
 [retirement dates](https://platform.claude.com/docs/en/about-claude/model-deprecations).
