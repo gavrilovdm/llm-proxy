@@ -313,6 +313,11 @@ describe("role workflows in a public repo", () => {
     }
   });
 
+  it("look for unsaved work only in jobs that write, as the action resets AGENTS.md in a review", () => {
+    const checksGit = (name: string) => /run-health .* --git$/m.test(job(roles, name));
+    expect(modelJobs.filter(checksGit)).toEqual(["planner", "implementer"]);
+  });
+
   it("never print the full model output", () => {
     for (const workflow of [roles, review]) {
       const runs = workflow.split(MODEL).slice(1);

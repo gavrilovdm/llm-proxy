@@ -424,6 +424,46 @@ describe("OpenAI adapter workarounds for the OAuth upstream", () => {
     expect(modelOf("cpxhaiku")).toBe("claude-haiku-5-5");
   });
 
+  const requestTo = (model: string) =>
+    toAnthropicMessagesRequest({
+      model,
+      temperature: 0.2,
+      messages: [{ role: "user", content: "go" }],
+      tools: [{ type: "function", function: { name: "read_file" } }],
+      tool_choice: "required",
+    }) as { temperature?: number; tool_choice: { type: string } };
+
+  it.each([
+    "claude-fable-5-2",
+    "claude-fable-5-1",
+    "claude-fable-5",
+    "claude-opus-5-6",
+    "claude-sonnet-5-6",
+    "claude-opus-5-5",
+    "claude-opus-4-8",
+    "claude-opus-4-7",
+  ])("sends no temperature to %s, which answers it with 400", (model) => {
+    expect(requestTo(model)).not.toHaveProperty("temperature");
+  });
+
+  it.each(["claude-opus-4-6", "claude-sonnet-4-6"])("keeps the temperature for %s", (model) => {
+    expect(requestTo(model).temperature).toBe(0.2);
+  });
+
+  it.each(["claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-6", "claude-sonnet-5-6", "claude-opus-5-5"])(
+    "does not force a tool on %s, which answers it with 400",
+    (model) => {
+      expect(requestTo(model).tool_choice).toEqual({ type: "auto" });
+    },
+  );
+
+  it.each(["claude-opus-5", "claude-sonnet-5", "claude-haiku-5-5", "claude-opus-4-8"])(
+    "still forces a tool on %s",
+    (model) => {
+      expect(requestTo(model).tool_choice).toEqual({ type: "any" });
+    },
+  );
+
   it("asks for the forced tool in words where the model refuses a forced tool_choice", () => {
     // Live: claude-sonnet-5-5 answers 400 'tool_choice: type "tool" and "any" are not supported'.
     const tool = { type: "function" as const, function: { name: "read_file" } };
