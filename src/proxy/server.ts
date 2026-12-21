@@ -14,14 +14,12 @@ import { verifyProxyKey } from "../keys.js";
 import {
   buildDownstreamHeaders,
   buildUpstreamHeaders,
-  extractProject,
   extractProxyKey,
 } from "./headers.js";
 import { fetchHttpClient } from "../adapters.js";
 import { VERSION } from "../version.js";
-import { startChatCall } from "./telemetry.js";
+import { startCallRecord } from "./call-record.js";
 import {
-  formatTokenUsage,
   MODEL_ALIASES,
   toAnthropicMessagesRequest,
   toOpenAiChatCompletion,
@@ -245,32 +243,16 @@ async function forwardOpenAiChatCompletion(
   const anthropicRequest = toAnthropicMessagesRequest(openAiRequest);
   const headers = buildUpstreamHeaders(request.headers, accessToken);
   headers.set("content-type", "application/json");
-  const project = extractProject(request.headers);
-  const startedAt = Date.now();
-  const record = (fields: { ok: boolean; error?: string; usage?: TokenUsage }) =>
-    options.usage
-      ?.append({
-        at: Date.now(),
-        project,
-        model: openAiRequest.model,
-        stream: openAiRequest.stream === true,
-        ok: fields.ok,
-        ...(fields.error ? { error: fields.error } : {}),
-        durationMs: Date.now() - startedAt,
-        input: fields.usage?.input ?? 0,
-        output: fields.usage?.output ?? 0,
-        cacheRead: fields.usage?.cacheRead ?? 0,
-        cacheWrite: fields.usage?.cacheWrite ?? 0,
-      })
-      // A full disk must not fail the call the client already received.
-      .catch((error: unknown) => options.logger.warn(`usage not saved: ${describe(error)}`));
-  const call = startChatCall(request.headers, {
-    project,
-    model: openAiRequest.model,
-    upstreamModel: MODEL_ALIASES[openAiRequest.model] ?? openAiRequest.model,
-    stream: openAiRequest.stream === true,
-    messages: openAiRequest.messages ?? openAiRequest.input,
-  });
+  const record = startCallRecord(
+    request.headers,
+    {
+      model: openAiRequest.model,
+      upstreamModel: MODEL_ALIASES[openAiRequest.model] ?? openAiRequest.model,
+      stream: openAiRequest.stream === true,
+      messages: openAiRequest.messages ?? openAiRequest.input,
+    },
+    options,
+  );
 
   let usage: TokenUsage;
   let answer = "";
@@ -284,8 +266,7 @@ async function forwardOpenAiChatCompletion(
     );
 
     if (!upstreamResponse.ok || !upstreamResponse.body) {
-      call.fail(new Error(`Upstream answered ${upstreamResponse.status}`), upstreamResponse.status);
-      void record({ ok: false, error: String(upstreamResponse.status) });
+      record.fail(new Error(`Upstream answered ${upstreamResponse.status}`), upstreamResponse.status);
       await pipeUpstream(response, upstreamResponse);
       return;
     }
@@ -301,16 +282,10 @@ async function forwardOpenAiChatCompletion(
       answer = typeof choice?.message?.content === "string" ? choice.message.content : "";
     }
   } catch (error) {
-    call.fail(error);
-    void record({ ok: false, error: error instanceof Error ? error.name : "error" });
+    record.fail(error);
     throw error;
   }
-  call.succeed(usage, answer);
-  void record({ ok: true, usage });
-  // Per-request spend, so every project on this proxy can be costed from the log.
-  options.logger.info(
-    `usage project=${project} model=${openAiRequest.model} ${formatTokenUsage(usage)}`,
-  );
+  record.succeed(usage, answer);
 }
 
 /**

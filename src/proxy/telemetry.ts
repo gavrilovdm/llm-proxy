@@ -23,6 +23,7 @@ import type { TokenUsage } from "./openai-adapter.js";
 const SCOPE = "llm-proxy";
 
 export interface ChatCallInfo {
+  provider?: "anthropic" | "openai";
   project: string;
   /** The model name the client asked for, alias included. */
   model: string;
@@ -55,7 +56,7 @@ export function startChatCall(headers: IncomingHttpHeaders, info: ChatCallInfo):
   const startedAt = performance.now();
   const common: Attributes = {
     "gen_ai.operation.name": "chat",
-    "gen_ai.provider.name": "anthropic",
+    "gen_ai.provider.name": info.provider ?? "anthropic",
     "gen_ai.request.model": info.model,
     "cpx.project": info.project,
   };
