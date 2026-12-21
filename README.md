@@ -68,6 +68,9 @@ Settings -> Models:
 | `cpxsol` | `gpt-6.2-sol` |
 | `cpxluna` | `gpt-6-luna` |
 
+The aliases stay on these models until a release moves them. Newer models work
+by their full name, see [Models](#models).
+
 Use the aliases, not `claude-*` names: Cursor sends `claude-*` names to its own
 Anthropic provider. While the override is on, Cursor's `gpt-*` models also go
 to the proxy and spend your ChatGPT plan. Tab completion keeps using Cursor's own models.
@@ -82,7 +85,7 @@ model: cpxsonnet                           # claude-* names also work outside Cu
 
 The proxy handles the OAuth upstream's differences from a plain API key:
 system text is moved into the first user turn, `temperature` is dropped for
-Claude 5 and later models, empty text blocks are removed, and `response_format`
+models that refuse it (Claude 5 and later, Opus 4.7 and 4.8), empty text blocks are removed, and `response_format`
 becomes a forced tool whose arguments are returned as `message.content`. These
 need version >= 0.2.0; check `GET /healthz` when your project starts.
 
@@ -90,9 +93,46 @@ Images work from version 0.5.0: an `image_url` part in a user message (a
 `data:` URL or an https link) reaches the model as an image, in the order sent.
 Images in `system` and `assistant` messages are not passed.
 
-`claude-sonnet-5-5` refuses forced tool calls, so there the proxy sends
-`tool_choice: auto` and asks for the tool in the first user turn. The model can
-still answer in text, so check for the tool call or valid JSON.
+Some Claude models refuse forced tool calls (see [Models](#models)). There the
+proxy sends `tool_choice: auto` and asks for the tool in the first user turn.
+The model can still answer in text, so check for the tool call or valid JSON.
+
+## Models
+
+Any model your subscriptions offer works by its full name. The live list,
+aliases included:
+
+```sh
+curl -s http://127.0.0.1:8787/v1/models -H "Authorization: Bearer <cpx_key>"
+```
+
+Current models, checked on 2026-12-22:
+
+| Claude model | Alias | Use it for | Forced tool calls |
+| --- | --- | --- | --- |
+| `claude-fable-5-2` | | the hardest reasoning, long agent runs | asked in words, >= 0.6.1 |
+| `claude-opus-5-6` | | Anthropic's default choice for most work | asked in words, >= 0.6.1 |
+| `claude-sonnet-5-6` | | the same at half the API price of Opus | asked in words, >= 0.6.1 |
+| `claude-haiku-5-5` | `cpxhaiku` | cheap, frequent calls | yes |
+| `claude-opus-5` | `cpxopus` | the previous Opus generation | yes |
+| `claude-sonnet-5-5` | `cpxsonnet` | the previous Sonnet | asked in words |
+
+`response_format` uses a forced tool, so the last column applies to it too.
+`claude-fable-5` answered 429 "Usage credits are required" on a Claude plan.
+`claude-opus-4-5` retires on 2027-01-22. Details:
+[models](https://platform.claude.com/docs/en/about-claude/models/overview),
+[retirement dates](https://platform.claude.com/docs/en/about-claude/model-deprecations).
+
+| ChatGPT plan model | Alias | Use it for |
+| --- | --- | --- |
+| `gpt-6.3-astra` | `cpxastra` | the hardest reasoning and coding |
+| `gpt-6.2-sol` | `cpxsol` | everyday work and agents |
+| `gpt-6.1-terra` | | images, computer use, writing |
+| `gpt-6-luna` | `cpxluna` | cheap, focused, frequent calls |
+
+Older `gpt-*` models stay in the list while OpenAI serves them. The list
+depends on your plan. Details:
+[models](https://developers.openai.com/api/docs/models).
 
 ## ChatGPT plan
 
@@ -107,7 +147,7 @@ A running proxy picks up both without a restart. The session lives in
 `~/.llm-proxy/openai.json`.
 
 - **Models:** any `gpt-*` name from `GET /v1/models`, or `cpxastra`, `cpxsol`,
-  `cpxluna`.
+  `cpxluna`. See [Models](#models).
 - **`/v1/chat/completions`:** streaming, tools with every `tool_choice`,
   `response_format`, images, and OpenAI web search through
   `web_search_options` (links come back in `annotations`).

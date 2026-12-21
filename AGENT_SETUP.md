@@ -191,7 +191,8 @@ or install their own service, because two proxies fight over port 8787.
    prefix) read `OPENAI_BASE_URL` and `OPENAI_API_KEY`, or accept
    `base_url`/`baseURL` and `api_key`/`apiKey`. Models are `cpxopus`,
    `cpxsonnet` and `cpxhaiku`, and on a ChatGPT plan `cpxastra`, `cpxsol` and
-   `cpxluna`. Outside Cursor, `claude-*` and `gpt-*` names also work.
+   `cpxluna`. Outside Cursor, `claude-*` and `gpt-*` names also work; the
+   current ones and what each is for are in the [README](README.md#models).
 3. Name the project: send the header `x-cpx-project: <repo-name>` with every
    request (most SDKs take default headers: `default_headers` in Python,
    `defaultHeaders` in JS). The proxy log then attributes token usage to it:
@@ -200,7 +201,7 @@ or install their own service, because two proxies fight over port 8787.
    `http://127.0.0.1:8787/healthz`, without `/v1`) returns `{"status":"ok","version":"x.y.z"}`. If the version is below
    0.2.0, stop with a clear error, because the fixes below were added in 0.2.0.
 5. Do not add workarounds for these in the project. The proxy already handles
-   them: `system`/`developer` messages, `temperature` on Claude 5 and later models, empty
+   them: `system`/`developer` messages, `temperature` on models that refuse it, empty
    text next to `tool_calls`, and `response_format` (`json_schema` and
    `json_object`), whose result comes back in `message.content`.
 6. Smoke test: send

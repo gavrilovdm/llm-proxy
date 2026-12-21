@@ -9,18 +9,9 @@ export const MODEL_ALIASES: Record<string, string> = {
   cpxhaiku: "claude-haiku-5-5",
 };
 
-/**
- * Upstream models that answer `temperature` with 400 (verified live on
- * claude-sonnet-5, claude-sonnet-5-5 and claude-haiku-5-5). Clients send it by
- * default, so it is dropped rather than forwarded.
- */
-const REJECTS_TEMPERATURE = /^claude-(opus|sonnet|haiku)-5/;
+const REJECTS_TEMPERATURE = /^claude-(?:(?:fable|opus|sonnet|haiku)-5|opus-4-[78])(?:-|$)/;
 
-/**
- * Upstream models that answer a `tool_choice` of `tool` or `any` with 400
- * (verified live on claude-sonnet-5-5; claude-haiku-5-5 still accepts it).
- */
-const REJECTS_FORCED_TOOL_CHOICE = /^claude-(opus|sonnet)-5-5/;
+const REJECTS_FORCED_TOOL_CHOICE = /^claude-(?:fable-5|(?:opus|sonnet)-5-[56])(?:-|$)/;
 
 /** Anthropic `stop_reason` → OpenAI `finish_reason`; `tool_use` depends on the blocks, see toFinishReason. */
 const FINISH_REASONS: Readonly<Record<string, string>> = {
