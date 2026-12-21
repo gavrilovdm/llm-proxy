@@ -32,7 +32,7 @@ const FINISH_REASONS: Readonly<Record<string, string>> = {
 /** Name of the tool that stands in for `response_format` (see below). */
 export const STRUCTURED_OUTPUT_TOOL = "structured_output";
 
-export const CLAUDE_CODE_VERSION = "2.1.316";
+export const CLAUDE_CODE_VERSION = "2.1.354";
 const CLAUDE_CODE_BILLING_SALT = "59cf53e54c78";
 
 /**
