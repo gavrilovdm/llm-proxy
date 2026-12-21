@@ -121,7 +121,7 @@ describe("OpenAI adapter request translation", () => {
     expect(request).toMatchObject({
       model: "claude-opus-5",
       system:
-        "x-anthropic-billing-header: cc_version=2.1.316.045; cc_entrypoint=cli; cch=bec32;",
+        "x-anthropic-billing-header: cc_version=2.1.354.c47; cc_entrypoint=cli; cch=bec32;",
       tools: [
         {
           name: "read_file",
@@ -589,7 +589,7 @@ describe("OpenAI adapter workarounds for the OAuth upstream", () => {
 describe("Claude Code billing marker", () => {
   it("binds the version and content hashes to the user message", () => {
     expect(createClaudeCodeBillingSystem("ping")).toBe(
-      "x-anthropic-billing-header: cc_version=2.1.316.2e4; cc_entrypoint=cli; cch=758d6;",
+      "x-anthropic-billing-header: cc_version=2.1.354.023; cc_entrypoint=cli; cch=758d6;",
     );
   });
 });
