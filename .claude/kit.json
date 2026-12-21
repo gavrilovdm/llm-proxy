@@ -1,6 +1,7 @@
 {
   "modules": {
     "git-flow": {},
-    "claude-agent": {}
+    "claude-agent": {},
+    "changes": {}
   }
 }

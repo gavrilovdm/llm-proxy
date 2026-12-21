@@ -1,0 +1,23 @@
+name: Plan check
+
+on:
+  pull_request:
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Diff stays within plan.md
+        run: python3 .github/scripts/plan_check.py "origin/${{ github.base_ref }}"
+
+      - name: Spec IDs, plan and changed tests agree
+        if: ${{ !cancelled() }}
+        run: python3 .github/scripts/ids_check.py "origin/${{ github.base_ref }}"
+
+      - name: No added explaining comments
+        if: ${{ !cancelled() }}
+        run: python3 .github/scripts/comment_check.py "origin/${{ github.base_ref }}"
