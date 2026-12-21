@@ -1,0 +1,216 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { Logger, UsageStore } from "../ports.js";
+import { startCallRecord } from "../proxy/call-record.js";
+import type { TokenUsage } from "../proxy/openai-adapter.js";
+import { prepareChatRequest, wantsJson, type ChatRequest } from "./chat-request.js";
+import { ChatTranslator } from "./chat-response.js";
+import { OPENAI_API_URL } from "./endpoints.js";
+import type { ResponseEvent } from "./events.js";
+import { invalidRequest, OpenAiFailure } from "./failure.js";
+import { resolveOpenAiModel, toModelEntries, type ModelEntry } from "./models.js";
+import { NativeResponse } from "./native-response.js";
+import { prepareResponsesRequest, type PreparedRequest } from "./responses-request.js";
+import { openAiAccessToken, openResponseStream, type OpenAiUpstream } from "./stream.js";
+
+const MODEL_LIST_TIMEOUT_MS = 5_000;
+
+export interface ForwardContext extends OpenAiUpstream {
+  logger: Logger;
+  usage?: UsageStore | undefined;
+}
+
+interface Reply {
+  readonly text: string;
+  readonly usage: TokenUsage;
+  frames(event: ResponseEvent): string[];
+  closing: string;
+  body(): unknown;
+  errorFrame(failure: OpenAiFailure): string;
+}
+
+interface Call {
+  model: string;
+  stream: boolean;
+  messages: unknown;
+  prepare(): PreparedRequest;
+  reply(): Reply;
+}
+
+export async function forwardChat(
+  chat: ChatRequest,
+  request: IncomingMessage,
+  response: ServerResponse,
+  context: ForwardContext,
+): Promise<void> {
+  await forwardCall(
+    {
+      model: chat.model,
+      stream: chat.stream === true,
+      messages: chat.messages ?? chat.input,
+      prepare: () => prepareChatRequest(chat),
+      reply: () => chatReply(chat),
+    },
+    request,
+    response,
+    context,
+  );
+}
+
+export async function forwardResponses(
+  native: Record<string, unknown>,
+  request: IncomingMessage,
+  response: ServerResponse,
+  context: ForwardContext,
+): Promise<void> {
+  await forwardCall(
+    {
+      model: typeof native.model === "string" ? native.model : "unknown",
+      stream: native.stream === true,
+      messages: native.input,
+      prepare: () => prepareResponsesRequest(native),
+      reply: nativeReply,
+    },
+    request,
+    response,
+    context,
+  );
+}
+
+export async function listOpenAiModels(upstream: OpenAiUpstream): Promise<ModelEntry[]> {
+  const deadline = AbortSignal.timeout(MODEL_LIST_TIMEOUT_MS);
+  const expired = new Promise<never>((_resolve, reject) => {
+    deadline.addEventListener("abort", () => reject(deadline.reason));
+  });
+  return Promise.race([fetchModels(upstream, deadline), expired]);
+}
+
+async function fetchModels(upstream: OpenAiUpstream, signal: AbortSignal): Promise<ModelEntry[]> {
+  const accessToken = await openAiAccessToken(upstream.tokens);
+  const response = await upstream.http.send(
+    new Request(`${OPENAI_API_URL}/models`, {
+      headers: { authorization: `Bearer ${accessToken}` },
+      signal,
+    }),
+  );
+  if (!response.ok) throw new Error(`OpenAI answered HTTP ${response.status} to the model list.`);
+  return toModelEntries((await response.json()) as Parameters<typeof toModelEntries>[0]);
+}
+
+async function forwardCall(
+  call: Call,
+  request: IncomingMessage,
+  response: ServerResponse,
+  context: ForwardContext,
+): Promise<void> {
+  const controller = new AbortController();
+  response.on("close", () => {
+    if (!response.writableFinished) controller.abort();
+  });
+  const record = startCallRecord(
+    request.headers,
+    {
+      provider: "openai",
+      model: call.model,
+      upstreamModel: resolveOpenAiModel(call.model),
+      stream: call.stream,
+      messages: call.messages,
+    },
+    context,
+  );
+  const reply = call.reply();
+
+  try {
+    const { body, dropped } = prepare(call);
+    if (dropped.length) context.logger.info(`dropped model=${call.model} parameters=${dropped.join(",")}`);
+    for await (const event of await openResponseStream(body, context, controller.signal)) {
+      const frames = reply.frames(event);
+      if (call.stream) writeFrames(response, frames);
+    }
+  } catch (error) {
+    const failure = error instanceof OpenAiFailure ? error : null;
+    record.fail(error, failure?.status);
+    if (controller.signal.aborted) return;
+    if (!failure) context.logger.error(error instanceof Error ? error.message : String(error));
+    writeFailure(response, failure ?? new OpenAiFailure(502, { message: "The request to OpenAI failed." }), reply);
+    return;
+  }
+
+  if (call.stream) response.end(reply.closing);
+  else writeJson(response, 200, reply.body());
+  record.succeed(reply.usage, reply.text);
+}
+
+function prepare(call: Call): PreparedRequest {
+  try {
+    return call.prepare();
+  } catch (error) {
+    if (error instanceof TypeError) throw invalidRequest("The request body has a field of the wrong type.", "body");
+    throw error;
+  }
+}
+
+function chatReply(chat: ChatRequest): Reply {
+  const translator = new ChatTranslator(chat.model, {
+    json: wantsJson(chat),
+    includeUsage: chat.stream_options?.include_usage === true,
+  });
+  return {
+    get text() {
+      return translator.text;
+    },
+    get usage() {
+      return translator.usage;
+    },
+    frames: (event) => translator.accept(event).map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`),
+    closing: "data: [DONE]\n\n",
+    body: () => translator.completion(),
+    errorFrame: (failure) => `data: ${JSON.stringify({ error: failure.body })}\n\n`,
+  };
+}
+
+function nativeReply(): Reply {
+  const native = new NativeResponse();
+  return {
+    get text() {
+      return native.text;
+    },
+    get usage() {
+      return native.usage;
+    },
+    frames: (event) => [`event: ${event.type}\ndata: ${JSON.stringify(native.accept(event))}\n\n`],
+    closing: "",
+    body: () => native.final,
+    errorFrame: (failure) =>
+      `event: error\ndata: ${JSON.stringify({ param: null, ...failure.body, type: "error", error: failure.body })}\n\n`,
+  };
+}
+
+function writeFrames(response: ServerResponse, frames: string[]): void {
+  if (!frames.length) return;
+  if (!response.headersSent) {
+    response.writeHead(200, {
+      "content-type": "text/event-stream",
+      "cache-control": "no-cache",
+      connection: "keep-alive",
+    });
+  }
+  response.write(frames.join(""));
+}
+
+function writeFailure(response: ServerResponse, failure: OpenAiFailure, reply: Reply): void {
+  if (response.headersSent) {
+    response.end(reply.errorFrame(failure));
+    return;
+  }
+  writeJson(response, failure.status, { error: failure.body }, failure.retryAfter);
+}
+
+function writeJson(response: ServerResponse, status: number, payload: unknown, retryAfter?: string | null): void {
+  const body = JSON.stringify(payload);
+  response.writeHead(status, {
+    "content-type": "application/json",
+    "content-length": Buffer.byteLength(body),
+    ...(retryAfter ? { "retry-after": retryAfter } : {}),
+  });
+  response.end(body);
+}

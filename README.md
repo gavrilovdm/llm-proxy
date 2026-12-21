@@ -1,11 +1,14 @@
 # llm-proxy
 
-An OpenAI-compatible proxy that sends chat requests to Anthropic using a Claude
-Code OAuth session instead of an Anthropic API key. It works for Cursor and for
-any OpenAI-compatible client in your own code.
+An OpenAI-compatible proxy that spends your subscriptions instead of API keys:
+Claude models go through a Claude Code OAuth session, `gpt-*` models through
+your ChatGPT plan. The model name picks the subscription; either one is enough
+to run the proxy. It works for Cursor and for any OpenAI-compatible client in
+your own code.
 
 ```text
-client (OpenAI shape) -> llm-proxy :8787 -> api.anthropic.com/v1/messages
+client (OpenAI shape) -> llm-proxy :8787 -> api.anthropic.com/v1/messages   (claude-*, cpxopus...)
+                                         -> api.openai.com/v1/responses     (gpt-*, cpxsol...)
                          checks the cpx_... key, converts the request, adds the OAuth token
 ```
 
@@ -22,7 +25,7 @@ npm start              # or: npm start -- --port 9000
 ```
 
 `scripts/up.sh` installs dependencies, rebuilds only when `dist` is older than
-`src`, imports the Claude Code session if none is stored, mints a proxy key only
+`src`, imports the Claude Code session if no session is stored, mints a proxy key only
 if none is configured (so an existing key keeps working), then starts the proxy
 in the foreground. Rerunning it is safe. For a launch agent instead, run the
 steps by hand:
@@ -33,6 +36,7 @@ Requires Node >= 22 and Claude Code logged in on this Mac.
 git clone https://github.com/gavrilovdm/llm-proxy ~/llm-proxy
 cd ~/llm-proxy && npm install && npm run build
 node dist/cli.js import-claude-code   # copies the OAuth session from Keychain
+node dist/cli.js openai login         # optional: gpt-* models on your ChatGPT plan
 node dist/cli.js key                  # prints the cpx_... key once
 node dist/cli.js install-service      # launch agent; or `start` to run in the foreground
 curl http://127.0.0.1:8787/healthz    # {"status":"ok","version":"..."}
@@ -53,17 +57,20 @@ Settings -> Models:
 
 1. `OpenAI API Key` = the `cpx_...` key. Do not put it in the Anthropic field.
 2. Turn on `Override OpenAI Base URL` and set it to `https://<public-host>/v1`.
-3. Add the custom models `cpxopus`, `cpxsonnet`, `cpxhaiku` and pick one in chat.
+3. Add the custom models you want from the table and pick one in chat.
 
 | Alias | Upstream model |
 | --- | --- |
 | `cpxopus` | `claude-opus-5` |
 | `cpxsonnet` | `claude-sonnet-5-5` |
 | `cpxhaiku` | `claude-haiku-5-5` |
+| `cpxastra` | `gpt-6.3-astra` |
+| `cpxsol` | `gpt-6.2-sol` |
+| `cpxluna` | `gpt-6-luna` |
 
 Use the aliases, not `claude-*` names: Cursor sends `claude-*` names to its own
 Anthropic provider. While the override is on, Cursor's `gpt-*` models also go
-to the proxy. Tab completion keeps using Cursor's own models.
+to the proxy and spend your ChatGPT plan. Tab completion keeps using Cursor's own models.
 
 ## Your own code
 
@@ -87,17 +94,49 @@ Images in `system` and `assistant` messages are not passed.
 `tool_choice: auto` and asks for the tool in the first user turn. The model can
 still answer in text, so check for the tool call or valid JSON.
 
+## ChatGPT plan
+
+Needs version >= 0.6.0 and a paid ChatGPT plan.
+
+```sh
+node dist/cli.js openai login    # opens a browser; allow llm-proxy to use your plan
+node dist/cli.js openai logout   # revokes the session and deletes the tokens
+```
+
+A running proxy picks up both without a restart. The session lives in
+`~/.llm-proxy/openai.json`.
+
+- **Models:** any `gpt-*` name from `GET /v1/models`, or `cpxastra`, `cpxsol`,
+  `cpxluna`.
+- **`/v1/chat/completions`:** streaming, tools with every `tool_choice`,
+  `response_format`, images, and OpenAI web search through
+  `web_search_options` (links come back in `annotations`).
+- **`/v1/responses`:** the native format, `gpt-*` models only. Nothing is stored
+  at OpenAI, so `previous_response_id`, `conversation` and `background` return 400.
+- **Ignored parameters:** this access refuses `temperature`, `top_p`,
+  `max_tokens` and similar, so the proxy drops them and logs their names. The
+  length of an answer cannot be capped.
+- **Limits:** calls count against the same limits as your own ChatGPT use. When
+  they run out the proxy answers 429; it does not switch to Claude. See or cap
+  the usage at <https://chatgpt.com/settings/usage>.
+
+OpenAI offers this access as a preview, for open-source and locally run apps.
+Paid or remotely hosted products need
+[OpenAI's approval](https://openai.com/form/sign-in-with-chatgpt-interest/); read the
+[preview limitations](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations).
+
 ## Commands
 
 | Command | Purpose |
 | --- | --- |
 | `import-claude-code` | Import the Claude Code session from macOS Keychain |
+| `openai login [--port]` / `openai logout` | Connect or disconnect your ChatGPT plan |
 | `key` | Create a new `cpx_...` key; the old one stops working |
 | `start [--host] [--port]` | Run in the foreground (binds `127.0.0.1:8787`) |
 | `install-service` / `uninstall-service` | macOS launch agent |
 | `update` | Fast-forward `main`, `npm ci`, rebuild, restart the agent |
 | `status [--json]` | Show what is configured, without secrets |
-| `logout` | Delete the stored tokens |
+| `logout` | Delete the stored Claude tokens |
 
 State lives in `~/.llm-proxy` (override with `LLM_PROXY_HOME`). Run one
 proxy per machine; all projects share it.
@@ -118,7 +157,7 @@ usage project=gavrisalive model=cpxsonnet in=2480 out=212 cache_read=0 cache_wri
 
 `project` comes from the optional `x-cpx-project` request header (letters,
 digits, `.`, `_`, `-`; anything else or no header logs `unknown`). It stays on
-this proxy and is not forwarded to Anthropic. All projects share one key, so
+this proxy and is not forwarded upstream. All projects share one key, so
 this header is the only way to tell their spend apart.
 
 `in` is uncached input; `cache_read` and `cache_write` are prompt-cache tokens

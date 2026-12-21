@@ -14,14 +14,16 @@ import { verifyProxyKey } from "../keys.js";
 import {
   buildDownstreamHeaders,
   buildUpstreamHeaders,
-  extractProject,
   extractProxyKey,
 } from "./headers.js";
 import { fetchHttpClient } from "../adapters.js";
 import { VERSION } from "../version.js";
-import { startChatCall } from "./telemetry.js";
+import { startCallRecord } from "./call-record.js";
+import type { ChatRequest } from "../openai/chat-request.js";
+import { OpenAiFailure } from "../openai/failure.js";
+import { forwardChat, forwardResponses, listOpenAiModels, type ForwardContext } from "../openai/forward.js";
+import { isOpenAiModel, type ModelEntry } from "../openai/models.js";
 import {
-  formatTokenUsage,
   MODEL_ALIASES,
   toAnthropicMessagesRequest,
   toOpenAiChatCompletion,
@@ -58,7 +60,14 @@ export interface ProxyServerOptions {
   http?: HttpClient;
   /** Chat calls for the dashboard; without it the dashboard shows nothing. */
   usage?: UsageStore;
+  openAiTokens?: TokenProvider;
 }
+
+const OPENAI_NOT_CONNECTED: TokenProvider = {
+  getAccessToken: async () => {
+    throw new OAuthError("Not signed in to ChatGPT. Run `llm-proxy openai login`.", "login_required");
+  },
+};
 
 /** Methods RFC 9110 defines as having no body worth forwarding. */
 const BODYLESS = new Set(["GET", "HEAD", "DELETE", "OPTIONS"]);
@@ -140,18 +149,7 @@ async function handle(
     return;
   }
 
-  let accessToken: string;
-  try {
-    accessToken = await options.tokens.getAccessToken();
-  } catch (error) {
-    if (error instanceof OAuthError && error.code === "login_required") {
-      writeError(response, 401, "authentication_error", error.message);
-      return;
-    }
-    throw error;
-  }
-
-  await forward(request, response, options, http, accessToken);
+  await forward(request, response, options, http);
 }
 
 async function forward(
@@ -159,20 +157,48 @@ async function forward(
   response: ServerResponse,
   options: ProxyServerOptions,
   http: HttpClient,
-  accessToken: string,
 ): Promise<void> {
   const url = new URL(request.url ?? "/", options.upstream);
   const method = request.method ?? "GET";
+  const openAi: ForwardContext = {
+    tokens: options.openAiTokens ?? OPENAI_NOT_CONNECTED,
+    http,
+    logger: options.logger,
+    usage: options.usage,
+  };
+
+  if (method.toUpperCase() === "POST" && isOpenAiResponsesPath(url.pathname)) {
+    const native = await readJson(request).catch((error: unknown) => {
+      if (error instanceof SyntaxError) return null;
+      throw error;
+    });
+    if (typeof native !== "object" || native === null) {
+      writeError(response, 400, "invalid_request_error", "The request body must be a JSON object.");
+      return;
+    }
+    await forwardResponses(native as Record<string, unknown>, request, response, openAi);
+    return;
+  }
 
   if (method.toUpperCase() === "POST" && isOpenAiChatCompletionsPath(url.pathname)) {
-    await forwardOpenAiChatCompletion(request, response, options, http, accessToken);
+    const chat = (await readJson(request)) as OpenAiChatCompletionRequest;
+    options.logger.info(`chat model=${chat.model} stream=${chat.stream === true}`);
+    if (isOpenAiModel(chat.model)) {
+      await forwardChat(chat as unknown as ChatRequest, request, response, openAi);
+      return;
+    }
+    const accessToken = await claudeAccessToken(options, response);
+    if (accessToken) await forwardOpenAiChatCompletion(chat, request, response, options, http, accessToken);
     return;
   }
 
   if (method.toUpperCase() === "GET" && isOpenAiModelsPath(url.pathname)) {
-    await forwardModelList(request, response, options, http, accessToken);
+    await forwardModelList(request, response, options, http, openAi);
     return;
   }
+
+  const accessToken = await claudeAccessToken(options, response);
+  if (!accessToken) return;
 
   // If the client hangs up mid-stream, stop paying for the upstream generation.
   const controller = new AbortController();
@@ -225,52 +251,48 @@ function isOpenAiChatCompletionsPath(pathname: string): boolean {
   return pathname === "/v1/chat/completions" || pathname === "/chat/completions";
 }
 
+function isOpenAiResponsesPath(pathname: string): boolean {
+  return pathname === "/v1/responses" || pathname === "/responses";
+}
+
 function isOpenAiModelsPath(pathname: string): boolean {
   return pathname === "/v1/models" || pathname === "/models";
 }
 
+async function claudeAccessToken(
+  options: ProxyServerOptions,
+  response: ServerResponse,
+): Promise<string | null> {
+  try {
+    return await options.tokens.getAccessToken();
+  } catch (error) {
+    if (!(error instanceof OAuthError) || error.code !== "login_required") throw error;
+    writeError(response, 401, "authentication_error", error.message);
+    return null;
+  }
+}
+
 async function forwardOpenAiChatCompletion(
+  openAiRequest: OpenAiChatCompletionRequest,
   request: IncomingMessage,
   response: ServerResponse,
   options: ProxyServerOptions,
   http: HttpClient,
   accessToken: string,
 ): Promise<void> {
-  const openAiRequest = (await readJson(request)) as OpenAiChatCompletionRequest;
-  // Clients that rewrite model names before sending them are indistinguishable
-  // from a misconfigured model list without seeing the name we actually got.
-  options.logger.info(
-    `chat model=${openAiRequest.model} stream=${openAiRequest.stream === true}`,
-  );
   const anthropicRequest = toAnthropicMessagesRequest(openAiRequest);
   const headers = buildUpstreamHeaders(request.headers, accessToken);
   headers.set("content-type", "application/json");
-  const project = extractProject(request.headers);
-  const startedAt = Date.now();
-  const record = (fields: { ok: boolean; error?: string; usage?: TokenUsage }) =>
-    options.usage
-      ?.append({
-        at: Date.now(),
-        project,
-        model: openAiRequest.model,
-        stream: openAiRequest.stream === true,
-        ok: fields.ok,
-        ...(fields.error ? { error: fields.error } : {}),
-        durationMs: Date.now() - startedAt,
-        input: fields.usage?.input ?? 0,
-        output: fields.usage?.output ?? 0,
-        cacheRead: fields.usage?.cacheRead ?? 0,
-        cacheWrite: fields.usage?.cacheWrite ?? 0,
-      })
-      // A full disk must not fail the call the client already received.
-      .catch((error: unknown) => options.logger.warn(`usage not saved: ${describe(error)}`));
-  const call = startChatCall(request.headers, {
-    project,
-    model: openAiRequest.model,
-    upstreamModel: MODEL_ALIASES[openAiRequest.model] ?? openAiRequest.model,
-    stream: openAiRequest.stream === true,
-    messages: openAiRequest.messages ?? openAiRequest.input,
-  });
+  const record = startCallRecord(
+    request.headers,
+    {
+      model: openAiRequest.model,
+      upstreamModel: MODEL_ALIASES[openAiRequest.model] ?? openAiRequest.model,
+      stream: openAiRequest.stream === true,
+      messages: openAiRequest.messages ?? openAiRequest.input,
+    },
+    options,
+  );
 
   let usage: TokenUsage;
   let answer = "";
@@ -284,8 +306,7 @@ async function forwardOpenAiChatCompletion(
     );
 
     if (!upstreamResponse.ok || !upstreamResponse.body) {
-      call.fail(new Error(`Upstream answered ${upstreamResponse.status}`), upstreamResponse.status);
-      void record({ ok: false, error: String(upstreamResponse.status) });
+      record.fail(new Error(`Upstream answered ${upstreamResponse.status}`), upstreamResponse.status);
       await pipeUpstream(response, upstreamResponse);
       return;
     }
@@ -301,16 +322,10 @@ async function forwardOpenAiChatCompletion(
       answer = typeof choice?.message?.content === "string" ? choice.message.content : "";
     }
   } catch (error) {
-    call.fail(error);
-    void record({ ok: false, error: error instanceof Error ? error.name : "error" });
+    record.fail(error);
     throw error;
   }
-  call.succeed(usage, answer);
-  void record({ ok: true, usage });
-  // Per-request spend, so every project on this proxy can be costed from the log.
-  options.logger.info(
-    `usage project=${project} model=${openAiRequest.model} ${formatTokenUsage(usage)}`,
-  );
+  record.succeed(usage, answer);
 }
 
 /**
@@ -324,31 +339,54 @@ async function forwardModelList(
   response: ServerResponse,
   options: ProxyServerOptions,
   http: HttpClient,
-  accessToken: string,
+  openAi: ForwardContext,
 ): Promise<void> {
+  const openAiModels = listOpenAiModels(openAi).catch((error: unknown): ModelEntry[] => {
+    if (!(error instanceof OpenAiFailure && error.status === 401)) options.logger.warn(`OpenAI models unavailable: ${describe(error)}`);
+    return [];
+  });
+  const claude = await fetchClaudeModels(request, options, http).catch((error: unknown) => ({ error }));
+  const openAiEntries = await openAiModels;
+
+  if ("models" in claude) {
+    writeJson(response, 200, {
+      ...claude.models,
+      data: [...(claude.models.data ?? []), ...claudeAliases(), ...openAiEntries],
+    });
+  } else if (openAiEntries.length) {
+    writeJson(response, 200, { object: "list", data: openAiEntries });
+  } else if ("refused" in claude) {
+    await pipeUpstream(response, claude.refused);
+  } else if (claude.error instanceof OAuthError && claude.error.code === "login_required") {
+    writeError(response, 401, "authentication_error", claude.error.message);
+  } else {
+    throw claude.error;
+  }
+}
+
+async function fetchClaudeModels(
+  request: IncomingMessage,
+  options: ProxyServerOptions,
+  http: HttpClient,
+): Promise<{ models: { data?: unknown[] } } | { refused: Response }> {
+  const accessToken = await options.tokens.getAccessToken();
   const upstreamResponse = await http.send(
     new Request(new URL("/v1/models", options.upstream), {
       method: "GET",
       headers: buildUpstreamHeaders(request.headers, accessToken),
     }),
   );
+  if (!upstreamResponse.ok) return { refused: upstreamResponse };
+  return { models: (await upstreamResponse.json()) as { data?: unknown[] } };
+}
 
-  if (!upstreamResponse.ok) {
-    await pipeUpstream(response, upstreamResponse);
-    return;
-  }
-
-  const body = (await upstreamResponse.json()) as { data?: unknown[] };
-  const aliases = Object.entries(MODEL_ALIASES).map(([alias, target]) => ({
+function claudeAliases(): unknown[] {
+  return Object.entries(MODEL_ALIASES).map(([alias, target]) => ({
     id: alias,
     object: "model",
     owned_by: "anthropic",
     display_name: target,
   }));
-  writeJson(response, 200, {
-    ...body,
-    data: [...(body.data ?? []), ...aliases],
-  });
 }
 
 async function pipeUpstream(

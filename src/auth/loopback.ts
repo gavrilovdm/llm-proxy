@@ -18,8 +18,8 @@ import { OAuthError } from "../errors.js";
  * on the refused connection, which is why binding stays IPv4-only.
  */
 
-const CALLBACK_PATH = "/callback";
-const REDIRECT_HOST = "localhost";
+const DEFAULT_CALLBACK_PATH = "/callback";
+const DEFAULT_REDIRECT_HOST = "localhost";
 const BIND_ADDRESS = "127.0.0.1";
 
 export interface LoopbackReceiver {
@@ -27,6 +27,7 @@ export interface LoopbackReceiver {
   redirectUri: string;
   /** Resolves with the authorization code, or rejects on error/timeout. */
   waitForCode(): Promise<string>;
+  waitForCallback(): Promise<URLSearchParams>;
   close(): Promise<void>;
 }
 
@@ -36,6 +37,8 @@ export interface LoopbackOptions {
   /** 0 asks the OS for a free port. */
   port?: number;
   timeoutMs?: number;
+  callbackPath?: string;
+  redirectHost?: "localhost" | "127.0.0.1";
 }
 
 const DEFAULT_TIMEOUT_MS = 5 * 60_000;
@@ -44,10 +47,12 @@ export async function startLoopbackReceiver(
   options: LoopbackOptions,
 ): Promise<LoopbackReceiver> {
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const callbackPath = options.callbackPath ?? DEFAULT_CALLBACK_PATH;
+  const redirectHost = options.redirectHost ?? DEFAULT_REDIRECT_HOST;
 
-  let settle: ((code: string) => void) | null = null;
+  let settle: ((params: URLSearchParams) => void) | null = null;
   let fail: ((error: Error) => void) | null = null;
-  const received = new Promise<string>((resolve, reject) => {
+  const received = new Promise<URLSearchParams>((resolve, reject) => {
     settle = resolve;
     fail = reject;
   });
@@ -58,7 +63,7 @@ export async function startLoopbackReceiver(
   const server = createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
 
-    if (url.pathname !== CALLBACK_PATH) {
+    if (url.pathname !== callbackPath) {
       respond(response, 404, "Not found.");
       return;
     }
@@ -90,8 +95,7 @@ export async function startLoopbackReceiver(
       return;
     }
 
-    const code = url.searchParams.get("code");
-    if (!code) {
+    if (!url.searchParams.get("code")) {
       respond(response, 400, "Login failed. You can close this tab.");
       fail?.(
         new OAuthError(
@@ -103,7 +107,7 @@ export async function startLoopbackReceiver(
     }
 
     respond(response, 200, "Logged in. You can close this tab.");
-    settle?.(code);
+    settle?.(url.searchParams);
   });
 
   await new Promise<void>((resolve, reject) => {
@@ -120,23 +124,26 @@ export async function startLoopbackReceiver(
       server.closeAllConnections();
     });
 
+  const waitForCallback = async (): Promise<URLSearchParams> => {
+    const timer = setTimeout(() => {
+      fail?.(
+        new OAuthError(
+          `Timed out after ${Math.round(timeoutMs / 1000)}s waiting for the browser to complete login.`,
+          "login_timeout",
+        ),
+      );
+    }, timeoutMs);
+    try {
+      return await received;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
   return {
-    redirectUri: `http://${REDIRECT_HOST}:${address.port}${CALLBACK_PATH}`,
-    waitForCode: async () => {
-      const timer = setTimeout(() => {
-        fail?.(
-          new OAuthError(
-            `Timed out after ${Math.round(timeoutMs / 1000)}s waiting for the browser to complete login.`,
-            "login_timeout",
-          ),
-        );
-      }, timeoutMs);
-      try {
-        return await received;
-      } finally {
-        clearTimeout(timer);
-      }
-    },
+    redirectUri: `http://${redirectHost}:${address.port}${callbackPath}`,
+    waitForCallback,
+    waitForCode: async () => (await waitForCallback()).get("code")!,
     close,
   };
 }
