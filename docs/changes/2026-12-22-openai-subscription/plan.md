@@ -88,4 +88,4 @@ Spec: [spec.md](spec.md)
 
 ## Departures
 
-- none
+- `src/openai/endpoints.ts`, `src/openai/oauth.ts` — адреса OpenAI и запрос токенов вынесены отдельно: ими пользуются и вход, и обновление, и выход

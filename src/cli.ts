@@ -32,6 +32,9 @@ import * as service from "./service/launchd.js";
 import { updateCheckout } from "./service/update.js";
 import { buildReport } from "./report/report.js";
 import { resolveBaseDir } from "./home.js";
+import { CHATGPT_USAGE_URL } from "./openai/endpoints.js";
+import { loginToOpenAi, logoutFromOpenAi } from "./openai/login.js";
+import { FileOpenAiSessionStore } from "./openai/session-file.js";
 
 /**
  * Command line entry point.
@@ -45,6 +48,8 @@ const BASE_DIR = resolveBaseDir(process.env);
 
 const configStore = new FileConfigStore(BASE_DIR);
 const credentialStore = new FileCredentialStore(BASE_DIR);
+
+const openAiSessions = new FileOpenAiSessionStore(BASE_DIR);
 
 const program = new Command();
 
@@ -150,6 +155,44 @@ program
     consoleLogger.info(
       `Session expires ${new Date(credentials.expiresAt).toLocaleString()}.`,
     );
+  });
+
+const openai = program.command("openai").description("ChatGPT plan: the session behind gpt-* models.");
+
+openai
+  .command("login")
+  .description("Sign in with ChatGPT in a browser and allow this proxy to use your plan.")
+  .option("--port <number>", "fixed callback port, for example behind an SSH tunnel", toPort)
+  .option("--timeout <seconds>", "how long to wait for the browser", toPositive)
+  .action(async (options: { port?: number; timeout?: number }) => {
+    await loginToOpenAi(
+      {
+        http: fetchHttpClient,
+        clock: systemClock,
+        browser: systemBrowser,
+        logger: consoleLogger,
+        sessions: openAiSessions,
+      },
+      {
+        ...(options.port !== undefined ? { port: options.port } : {}),
+        ...(options.timeout !== undefined ? { timeoutMs: options.timeout * 1000 } : {}),
+      },
+    );
+    consoleLogger.info("You're using your ChatGPT plan: requests to gpt-* models now count against it.");
+    consoleLogger.info(`Manage usage: ${CHATGPT_USAGE_URL}`);
+  });
+
+openai
+  .command("logout")
+  .description("Revoke the ChatGPT session and delete its tokens from this machine.")
+  .action(async () => {
+    const { revoked } = await logoutFromOpenAi({ http: fetchHttpClient, sessions: openAiSessions });
+    consoleLogger.info("ChatGPT tokens deleted from this machine.");
+    if (!revoked) {
+      consoleLogger.warn(
+        `OpenAI did not confirm the revocation. Disconnect the app in ChatGPT settings: ${CHATGPT_USAGE_URL}`,
+      );
+    }
   });
 
 program
