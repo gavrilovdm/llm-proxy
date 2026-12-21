@@ -1,0 +1,30 @@
+name: Process check
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+  issue_comment:
+    types: [created, edited, deleted]
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read
+
+jobs:
+  process:
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event.issue.pull_request && github.event.comment.user.type != 'Bot')
+    concurrency:
+      group: process-check-${{ github.event_name }}-${{ github.event.pull_request.number || github.event.issue.number }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Refs, board and questions
+        env:
+          # SECURITY: the board is a user project; GITHUB_TOKEN cannot read it. PROJECT_READ_TOKEN: a classic PAT with repo and read:project.
+          GH_TOKEN: ${{ secrets.PROJECT_READ_TOKEN || github.token }}
+        run: python3 .github/scripts/process_check.py "${{ github.event.pull_request.number || github.event.issue.number }}" --repo "${{ github.repository }}"
