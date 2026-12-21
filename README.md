@@ -144,7 +144,8 @@ node dist/cli.js openai login    # opens a browser; allow llm-proxy to use your 
 node dist/cli.js openai logout   # revokes the session and deletes the tokens
 ```
 
-A running proxy picks up both without a restart. The session lives in
+A running proxy picks up both without a restart, and from version 0.6.2 also a
+later sign-in to Claude. The session lives in
 `~/.llm-proxy/openai.json`.
 
 - **Models:** any `gpt-*` name from `GET /v1/models`, or `cpxastra`, `cpxsol`,

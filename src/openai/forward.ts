@@ -128,7 +128,7 @@ async function forwardCall(
     }
   } catch (error) {
     const failure = error instanceof OpenAiFailure ? error : null;
-    record.fail(error, failure?.status);
+    record.fail(failure ? withoutUpstreamText(failure) : error, failure?.status);
     if (controller.signal.aborted) return;
     if (!failure) context.logger.error(error instanceof Error ? error.message : String(error));
     writeFailure(response, failure ?? new OpenAiFailure(502, { message: "The request to OpenAI failed." }), reply);
@@ -138,6 +138,11 @@ async function forwardCall(
   if (call.stream) response.end(reply.closing);
   else writeJson(response, 200, reply.body());
   record.succeed(reply.usage, reply.text);
+}
+
+function withoutUpstreamText(failure: OpenAiFailure): Error {
+  const { code } = failure.body;
+  return new Error(`OpenAI call failed: ${failure.status}${code ? ` ${code}` : ""}`);
 }
 
 function prepare(call: Call): PreparedRequest {

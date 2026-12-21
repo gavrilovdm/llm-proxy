@@ -9,6 +9,7 @@ import {
 } from "./config.js";
 import { generateProxyKey, hashProxyKey } from "./keys.js";
 import { loadClaudeCodeCredentialsFromKeychain } from "./auth/claude-code.js";
+import { ClaudeSession } from "./auth/claude-session.js";
 import { FileCredentialStore } from "./auth/credentials.js";
 import { login, logout } from "./auth/login.js";
 import { resolveEndpoints } from "./auth/oauth.js";
@@ -36,7 +37,7 @@ import { loginToOpenAi, logoutFromOpenAi } from "./openai/login.js";
 import { FileOpenAiSessionStore } from "./openai/session-file.js";
 import { OpenAiTokenProvider } from "./openai/token-provider.js";
 import { requireSession } from "./startup.js";
-import { statusReport } from "./status.js";
+import { readOpenAiSession, statusReport } from "./status.js";
 
 /**
  * Command line entry point.
@@ -318,7 +319,7 @@ program
       configDir: BASE_DIR,
       config,
       claude: await credentialStore.load(),
-      openai: await openAiSessions.load(),
+      openai: await readOpenAiSession(openAiSessions),
     });
 
     if (options.json) {
@@ -343,7 +344,8 @@ async function runProxy(
     );
   }
 
-  const tokens = await claudeTokenProvider(config);
+  const tokens = new ClaudeSession(configStore, claudeTokenProvider);
+  await tokens.connect();
   const openAiTokens = new OpenAiTokenProvider({
     sessions: openAiSessions,
     http: fetchHttpClient,
@@ -393,27 +395,16 @@ async function runProxy(
   }
 }
 
-async function claudeTokenProvider(config: Config): Promise<TokenProvider> {
-  const { clientId } = config.oauth;
-  if (!clientId) {
-    return {
-      getAccessToken: async () => {
-        throw new OAuthError(
-          "Not signed in to Claude. Run `llm-proxy import-claude-code` or `llm-proxy login`.",
-          "login_required",
-        );
-      },
-    };
-  }
-  const endpoints = await resolveEndpoints(config.oauth, fetchHttpClient);
+async function claudeTokenProvider(oauth: Config["oauth"], clientId: string): Promise<TokenProvider> {
+  const endpoints = await resolveEndpoints(oauth, fetchHttpClient);
   return new RefreshingTokenProvider({
     store: credentialStore,
     http: fetchHttpClient,
     clock: systemClock,
     clientId,
-    clientSecret: config.oauth.clientSecret,
+    clientSecret: oauth.clientSecret,
     tokenEndpoint: endpoints.tokenEndpoint,
-    tokenRequestFormat: config.oauth.tokenRequestFormat,
+    tokenRequestFormat: oauth.tokenRequestFormat,
     ...(process.platform === "darwin" ? { external: readClaudeCodeSession } : {}),
   });
 }

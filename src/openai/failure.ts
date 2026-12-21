@@ -1,4 +1,4 @@
-import { CHATGPT_USAGE_URL } from "./endpoints.js";
+import { CHATGPT_USAGE_URL, OPENAI_LOGIN_COMMAND } from "./endpoints.js";
 
 export interface OpenAiErrorBody {
   message: string;
@@ -16,7 +16,7 @@ export class OpenAiFailure extends Error {
     readonly retryAfter: string | null = null,
   ) {
     const message = body.message || "OpenAI could not complete the request.";
-    super(status === 429 ? `${message} Manage usage: ${CHATGPT_USAGE_URL}` : message);
+    super(withNextStep(status, message));
     this.name = "OpenAiFailure";
     this.body = {
       message: this.message,
@@ -25,6 +25,14 @@ export class OpenAiFailure extends Error {
       ...(body.param ? { param: body.param } : {}),
     };
   }
+}
+
+function withNextStep(status: number, message: string): string {
+  if (status === 429) return `${message} Manage usage: ${CHATGPT_USAGE_URL}`;
+  if (status === 401 && !message.includes(OPENAI_LOGIN_COMMAND)) {
+    return `${message} Sign in again: \`${OPENAI_LOGIN_COMMAND}\`.`;
+  }
+  return message;
 }
 
 const STATUS_BY_CODE: Readonly<Record<string, number>> = {

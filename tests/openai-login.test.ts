@@ -12,6 +12,7 @@ interface Attempt {
   claims?: Record<string, unknown>;
   token?: { forged?: boolean; alg?: string };
   scope?: string;
+  exchangeFails?: boolean;
   callback?: Record<string, string>;
   whileBrowserIsOpen?: (sessions: ReturnType<typeof memorySessions>) => void;
 }
@@ -31,6 +32,7 @@ async function attemptLogin(attempt: Attempt = {}) {
       email: "owner@example.com",
       ...attempt.claims,
     };
+    if (attempt.exchangeFails) return jsonResponse({ error: "invalid_grant" }, 400);
     return jsonResponse({
       access_token: "fresh-access",
       refresh_token: "fresh-refresh",
@@ -120,6 +122,17 @@ describe("ChatGPT sign-in", () => {
     const { error, sessions } = await attemptLogin({ token: { forged: true } });
     expect(error?.code).toBe("invalid_id_token");
     expect(sessions.current?.tokens).toBeNull();
+  });
+
+  it.each<[string, Attempt]>([
+    ["code exchange", { exchangeFails: true }],
+    ["ID token check", { token: { forged: true } }],
+  ])("keeps the issued client id when the %s fails", async (_name, attempt) => {
+    const first = await attemptLogin(attempt);
+    expect(first.error).not.toBeNull();
+    const second = await attemptLogin({ stored: first.sessions.current });
+    expect(second.error).toBeNull();
+    expect(second.authorizeUrl.searchParams.get("client_id")).toBe("oaiapp_1");
   });
 
   it("R3 names the missing plan scope", async () => {

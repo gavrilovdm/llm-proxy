@@ -59,6 +59,7 @@ export async function loginToOpenAi(
 
     const callback = await receiver.waitForCallback();
     const clientId = issuedClientId(callback, known);
+    if (!known.clientId) await deps.sessions.save({ ...((await deps.sessions.load()) ?? known), clientId });
     const grant = await requestOpenAiTokens(
       {
         grant_type: "authorization_code",
