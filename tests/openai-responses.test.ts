@@ -68,16 +68,19 @@ describe("/v1/responses on a ChatGPT plan", () => {
     });
   });
 
-  it.each<[string, Record<string, unknown>]>([
-    ["previous_response_id", { previous_response_id: "resp_0" }],
-    ["conversation", { conversation: "conv_0" }],
-    ["background", { background: true }],
-    ["model", { model: "cpxsonnet" }],
-  ])("R19 refuses stateful and non-gpt requests: %s", async (param, extra) => {
+  it("R19 refuses stateful and non-gpt requests", async () => {
     const { send, http } = await startProxy();
-    const response = await send("/v1/responses", { model: "gpt-6-luna", input: "hi", ...extra });
-    expect(response.status).toBe(400);
-    expect((await response.json()).error).toMatchObject({ type: "invalid_request_error", param });
+    const refused: Record<string, unknown> = {
+      previous_response_id: "resp_0",
+      conversation: "conv_0",
+      background: true,
+      model: "cpxsonnet",
+    };
+    for (const [param, value] of Object.entries(refused)) {
+      const response = await send("/v1/responses", { model: "gpt-6-luna", input: "hi", [param]: value });
+      expect(response.status).toBe(400);
+      expect((await response.json()).error).toMatchObject({ type: "invalid_request_error", param });
+    }
     expect(http.requests).toHaveLength(0);
   });
 });
