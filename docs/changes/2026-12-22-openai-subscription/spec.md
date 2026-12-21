@@ -1,7 +1,7 @@
 # Spec: Проекты за прокси могут пользоваться подпиской ChatGPT
 
 Intent: [intent.md](intent.md)
-Status: draft
+Status: accepted
 
 Документация OpenAI, на которую опирается spec:
 
