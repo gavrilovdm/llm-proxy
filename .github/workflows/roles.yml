@@ -566,7 +566,7 @@ jobs:
         if: always() && steps.attempts.outputs.go == 'true'
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
-        run: python3 "$TASK_METRICS" run-health "$RUNNER_TEMP/claude-execution-output.json" --git
+        run: python3 "$TASK_METRICS" run-health "$RUNNER_TEMP/claude-execution-output.json"
       - name: Trace health
         if: ${{ !cancelled() && steps.attempts.outputs.go == 'true' }}
         continue-on-error: true
