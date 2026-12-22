@@ -591,7 +591,7 @@ def more(gh, number):
 
 
 def main(argv):
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="command", required=True)
     g = sub.add_parser("gate")
     g.add_argument("pr")

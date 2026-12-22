@@ -173,7 +173,8 @@ def _git(repo, *args, env=None, raw=False):
     return res.stdout if raw else res.stdout.strip()
 
 
-WORKSPACE = ["--", ".", ":(exclude).roles-base"]
+ROLES_BASE = ".roles-base"
+WORKSPACE = ["--", ".", f":(exclude){ROLES_BASE}"]
 UNPUSHED = ["HEAD", "--branches", "--not", "--remotes=origin"]
 
 
@@ -188,7 +189,8 @@ def _worktree_patch(repo):
         index = Path(tmp) / "index"
         shutil.copyfile(Path(repo) / _git(repo, "rev-parse", "--git-path", "index"), index)
         env = {"GIT_INDEX_FILE": str(index)}
-        _git(repo, "add", "-A", *WORKSPACE, env=env)
+        ignored = _git(repo, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "--", ROLES_BASE)
+        _git(repo, "add", "-A", *(["--", "."] if ignored else WORKSPACE), env=env)
         return _git(repo, "diff", "--cached", "--binary", "HEAD", env=env, raw=True)
 
 
@@ -366,7 +368,7 @@ def _save_unsaved(repo, out):
 
 
 def main(argv):
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="command", required=True)
     c = sub.add_parser("collect")
     c.add_argument("issue", type=int)
