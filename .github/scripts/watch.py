@@ -166,7 +166,7 @@ def log_failure(gh, run, jobs):
     return ("usage-limit", m.group(0)) if m else (None, "")
 
 
-WATCHED = {ROLES: roles_failure, "claude-code-review.yml": log_failure}
+WATCHED = {ROLES: roles_failure, "evals.yml": log_failure, "claude-code-review.yml": log_failure}
 
 
 def _jobs(gh, run):
@@ -180,8 +180,14 @@ def _jobs(gh, run):
 def latest_runs(gh, now):
     since = (now - LOOKBACK).strftime("%Y-%m-%dT%H:%M:%SZ")
     for workflow, failure_of in WATCHED.items():
-        runs = json.loads(gh("api", f"repos/{{owner}}/{{repo}}/actions/workflows/{workflow}/runs?per_page=100&created=>{since}",
-                             "--jq", ".workflow_runs"))
+        try:
+            runs = json.loads(gh("api", f"repos/{{owner}}/{{repo}}/actions/workflows/{workflow}/runs?per_page=100&created=>{since}",
+                                 "--jq", ".workflow_runs"))
+        except RuntimeError as error:
+            if "(HTTP 404)" not in str(error):
+                raise
+            print(f"{workflow}: not in this repo")
+            continue
         seen = set()
         for run in runs:
             jobs = _jobs(gh, run)
@@ -292,7 +298,7 @@ def scan(gh, now, dry_run=False):
 
 
 def main(argv):
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="command", required=True)
     s = sub.add_parser("scan")
     s.add_argument("--dry-run", action="store_true")

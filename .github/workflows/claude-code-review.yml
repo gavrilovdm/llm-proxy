@@ -42,15 +42,6 @@ jobs:
           path: .review-base
           sparse-checkout: .github/scripts
 
-      - name: Thread is trusted
-        if: steps.scope.outputs.skip != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          check=.review-base/.github/scripts/role_check.py
-          if [ ! -f "$check" ]; then echo "no role_check.py on the default branch yet"; exit 0; fi
-          python3 "$check" trusted "${{ github.event.pull_request.number }}"
-
       - name: Install the code-review plugin
         if: steps.scope.outputs.skip != 'true'
         # WORKAROUND: claude-code-action adds a marketplace only by git URL, and the managed settings'
@@ -61,14 +52,23 @@ jobs:
           claude plugin marketplace add anthropics/claude-plugins-official || claude plugin marketplace update claude-plugins-official
           claude plugin install code-review@claude-plugins-official
 
+      - name: Thread is trusted
+        if: steps.scope.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          check=.review-base/.github/scripts/role_check.py
+          if [ ! -f "$check" ]; then echo "::error::no role_check.py on the default branch: the thread cannot be checked"; exit 1; fi
+          python3 "$check" trusted "${{ github.event.pull_request.number }}"
+
       - name: Run Claude Code Review
         if: steps.scope.outputs.skip != 'true'
         id: claude-review
         uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          # SECURITY: this repo is public, so are its logs.
-          show_full_output: "false"
+          # SECURITY: logs of a public repo are public; the full output would show the private hub and tool results.
+          show_full_output: ${{ github.event.repository.private == true }}
           allowed_bots: 'claude,claude[bot],gavrilovdm-planner[bot],gavrilovdm-implementer[bot],gavrilovdm-reviewer[bot],gavrilovdm-release[bot]'
           prompt: '/code-review:code-review --comment ${{ github.repository }}/pull/${{ github.event.pull_request.number }}'
           claude_args: >-

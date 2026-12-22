@@ -17,5 +17,18 @@
       "Roles",
       "Claude Code Review"
     ]
+  },
+  "kit": {
+    "version": "f3bb1191ce0732356828064664652773ac3e0a56",
+    "files": {
+      ".github/scripts/report.py": "4d73e58651d9a31ae6a5d98ea908992d741ca237d95f329e2d377b498efb6381",
+      ".github/scripts/review_findings.py": "d099ceff60a493f918829b49583ca8934e678f2ee02cd35249dd1c3c70a21b42",
+      ".github/scripts/role_check.py": "da53e51aa90a3e9d1f1340700de1c40aa0c20782e2cf16e6ac2563eede6b683b",
+      ".github/scripts/task_metrics.py": "17e38be0a9e9117c99d62a2aa0f5500fc8336e61c336ad8873fe13cc6e9722f8",
+      ".github/scripts/watch.py": "630d7cce5d4fbe8c1a275bc856af3684d4723c12ef980b0d0cac323ed5457887",
+      ".github/workflows/claude-code-review.yml": "6417f5fbc44c1c6c5c41f8e3e85107ba02d56ef708a8027e62b7ce3836ae6a53",
+      ".github/workflows/claude.yml": "fedd5a977801626a4a6f31229b82267c9c955a7a2807dbfad853e277e833f638",
+      ".github/workflows/roles.yml": "f5b6d1e6ccc971213744b11bdf888a944fd77c1cce8b164fe87fb05ad3aaa05b"
+    }
   }
 }

@@ -74,7 +74,7 @@ def _comments(repo, number):
 
 def main(argv, threads=_threads, comments=_comments):
     if len(argv) != 5:
-        print(__doc__, file=sys.stderr)
+        print("usage: review_findings.py <owner/repo> <pr-number> <head-sha> <review-started>", file=sys.stderr)
         return 2
     repo, number, head, since = argv[1], int(argv[2]), argv[3], argv[4]
     try:
