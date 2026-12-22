@@ -254,6 +254,7 @@ describe("role workflows in a public repo", () => {
   const condition = (name: string) =>
     (job(roles, name).match(/^ {4}if: >-\n([\s\S]*?)\n {4}runs-on:/m)?.[1] ?? "").replace(/\s+/g, " ").trim();
 
+  const PRIVATE_REPO = "github.event.repository.private == true";
   const FROM_REPO = "github.event.pull_request.head.repo.full_name == github.repository";
   const ISSUE_OR_REPO_PR = `(github.event_name == 'issues' || ${FROM_REPO})`;
   const BY_OWNER = "github.event.sender.login == github.repository_owner";
@@ -318,23 +319,31 @@ describe("role workflows in a public repo", () => {
     expect(modelJobs.filter(checksGit)).toEqual(["planner", "implementer"]);
   });
 
-  it("never print the full model output", () => {
+  it("print the full model output only in a private repo", () => {
     for (const workflow of [roles, review]) {
       const runs = workflow.split(MODEL).slice(1);
       expect(runs.length).toBeGreaterThan(0);
       for (const run of runs) {
-        expect(run.match(/show_full_output: .*/g)?.[0]).toBe('show_full_output: "false"');
+        expect(run.match(/show_full_output: .*/g)?.[0]).toBe(`show_full_output: \${{ ${PRIVATE_REPO} }}`);
       }
       expect(workflow).not.toMatch(/show_full_output: "?true/);
     }
   });
 
-  it("upload nothing but the run numbers", () => {
-    const uploads = roles.split("uses: actions/upload-artifact@").slice(1);
-    expect(uploads).toHaveLength(modelJobs.length);
-    for (const upload of uploads) {
-      expect(upload.match(/^ +path: (.*)$/m)?.[1]).toBe("${{ runner.temp }}/run-summary.json");
+  it("publish nothing but the run numbers in a public repo", () => {
+    const uploadsIn = (text: string) => text.split("uses: actions/upload-artifact@").length - 1;
+    const publishes = /upload-artifact@|save-unsaved|RESTORE\.md/;
+    let uploads = 0;
+    for (const name of modelJobs) {
+      const ready = `always() && steps.${name === "implementer" ? "ready" : "attempts"}.outputs.go == 'true'`;
+      const open = steps(name).filter(
+        (step) => publishes.test(step) && step.match(/^ +if: (.*)$/m)?.[1] !== `${ready} && ${PRIVATE_REPO}`,
+      );
+      expect(open, name).toHaveLength(1);
+      expect(open[0]?.match(/^ +path: (.*)$/m)?.[1], name).toBe("${{ runner.temp }}/run-summary.json");
+      uploads += uploadsIn(job(roles, name));
     }
-    expect(roles).not.toContain("save-unsaved");
+    expect(uploadsIn(roles)).toBe(uploads);
+    expect(uploadsIn(review)).toBe(0);
   });
 });

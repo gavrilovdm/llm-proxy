@@ -5,5 +5,17 @@
     "changes": {},
     "review": {},
     "roles": {}
+  },
+  "settings": {
+    "ci_workflows": [
+      "Tests",
+      "Plan check",
+      "Process check",
+      "Claude Code Review"
+    ],
+    "watched_workflows": [
+      "Roles",
+      "Claude Code Review"
+    ]
   }
 }
