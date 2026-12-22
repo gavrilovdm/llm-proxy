@@ -144,10 +144,10 @@ def roles_failure(gh, run, jobs):
             gh("run", "download", str(run["id"]), "-n", f"role-run-{role}-{run['id']}", "-D", tmp)
         except RuntimeError:
             return None, ""
-        files = list(Path(tmp).rglob("*.json"))
-        if not files:
+        output = task_metrics.output_file(tmp)
+        if output is None:
             return None, ""
-        messages = json.loads(files[0].read_text())
+        messages = json.loads(output.read_text())
     s = task_metrics.run_summary(messages)
     text = next((m.get("result", "") for m in reversed(messages) if m.get("type") == "result"), "")
     if s is None:

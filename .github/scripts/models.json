@@ -1,0 +1,36 @@
+{
+  "providers": {
+    "anthropic": {"adapter": "claude"},
+    "openai": {
+      "adapter": "codex",
+      "prices": {
+        "gpt-6.2-sol": {"input": 2.0, "cached_input": 0.1, "output": 10.0}
+      }
+    }
+  },
+  "roles": {
+    "planner": {"provider": "anthropic", "model": "claude-opus-5-6", "effort": "medium", "fallback": null},
+    "reviewer": {"provider": "anthropic", "model": "claude-opus-5-6", "effort": "medium", "fallback": null},
+    "implementer": {
+      "provider": "openai", "model": "gpt-6.2-sol", "effort": "high",
+      "minutes": {"ci": 25, "session": 40},
+      "fallback": {"provider": "anthropic", "model": "claude-opus-5-6", "effort": "low"}
+    },
+    "researcher": {
+      "provider": "openai", "model": "gpt-6.2-sol", "effort": "medium",
+      "minutes": {"ci": 15, "session": 15},
+      "fallback": {"provider": "anthropic", "model": "claude-sonnet-5-6", "effort": "medium"}
+    },
+    "verifier": {
+      "provider": "openai", "model": "gpt-6.2-sol", "effort": "medium",
+      "minutes": {"ci": 15, "session": 15},
+      "fallback": {"provider": "anthropic", "model": "claude-sonnet-5-6", "effort": "medium"}
+    },
+    "analyst": {
+      "provider": "openai", "model": "gpt-6.2-sol", "effort": "medium",
+      "minutes": {"ci": 10, "session": 10},
+      "fallback": {"provider": "anthropic", "model": "claude-sonnet-5-6", "effort": "medium"}
+    },
+    "release-manager": {"provider": "anthropic", "model": "claude-haiku-5-5", "effort": "medium", "fallback": null}
+  }
+}

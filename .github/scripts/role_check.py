@@ -8,6 +8,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Optional
 
 PLAN = re.compile(r"^docs/changes/[^/]+/plan\.md$")
@@ -318,7 +319,26 @@ def new_data(task, limit):
         "waiting": {"who": "nobody", "why": "no role run yet"},
         "next": "the first role run finishes",
         "last_run": None,
+        "models": {},
     }
+
+
+def _models_line(used):
+    parts = []
+    for m in used:
+        stopped = f" stopped: {m['reason']}" if m["reason"] else ""
+        parts.append(f"{m['model']} ({m['effort']}){stopped}")
+    return " → ".join(parts)
+
+
+def run_models():
+    output = os.environ.get("RUN_OUTPUT")
+    if not output:
+        return []
+    sys.path.insert(0, str(Path(__file__).parent))
+    import task_metrics
+    safe = lambda text: re.sub(r"[<>`@]", "", text)[:200] if text else None
+    return [{"model": m["model"], "effort": m["effort"], "reason": safe(m["reason"])} for m in task_metrics.role_models(Path(output))]
 
 
 def render_card(data):
@@ -328,6 +348,7 @@ def render_card(data):
         link = f" ([link]({item['url']}))" if item["url"] else ""
         stages.append(f"- **{name}**: {item['state']}{link}")
     last = data["last_run"]
+    models = [f"- {role}: {_models_line(used)}" for role, used in data["models"].items()]
     return "\n".join([
         CARD,
         f"**Task card** for #{data['task']}",
@@ -339,6 +360,7 @@ def render_card(data):
         "Attempts: " + ", ".join(f"{r} {data['attempts'][r]}/{data['limit']}" for r in ROLES
                                  if r != "analyst" or data["attempts"][r]),
         *([f"Latest run: {last['role']} {last['outcome']}, {last['url']}"] if last else []),
+        *(["Models of the latest runs:", *models] if models else []),
         "",
         f"<!-- role-data {json.dumps(data, separators=(',', ':'))} -->",
     ])
@@ -362,6 +384,7 @@ def parse_data(body):
             data[key].setdefault(role, empty if empty is not None else [])
     data.setdefault("limit_reached", [])
     data.setdefault("told", [])
+    data.setdefault("models", {})
     return data
 
 
@@ -505,6 +528,9 @@ def _merge_run(data, resolution, role, run_url, outcome, stage, verdict, limit, 
         if role not in data["limit_reached"]:
             data["limit_reached"].append(role)
         return
+    models = run_models()
+    if models:
+        data["models"][role] = models
     if attempt:
         data["attempts"][role] += 1
         data["attempt_runs"][role].append(run_url)

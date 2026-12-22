@@ -296,21 +296,49 @@ describe("role workflows in a public repo", () => {
   });
 
   it("check who wrote in the thread right before every model run and stop on outsiders", () => {
+    const go = (name: string) => `steps.${name === "implementer" ? "ready" : "attempts"}.outputs.go == 'true'`;
+    const claudeOnly = (name: string) => [go(name)];
+    const launcherFirst = (name: string) => [
+      `${go(name)} && steps.model.outputs.launcher == 'yes'`,
+      `${go(name)} && steps.launcher.outputs.fallback != 'no'`,
+    ];
+    const expected: Record<string, string[]> = {
+      planner: claudeOnly("planner"),
+      implementer: launcherFirst("implementer"),
+      reviewer: claudeOnly("reviewer"),
+      analyst: launcherFirst("analyst"),
+    };
     for (const name of modelJobs) {
       const all = steps(name);
-      const model = all.findIndex((step) => step.includes(MODEL));
-      const ready = `        if: steps.${name === "implementer" ? "ready" : "attempts"}.outputs.go == 'true'`;
-      expect(all[model - 1], name).toBe(
-        [
-          "      - name: Thread is still trusted",
-          ready,
-          "        env:",
-          "          GH_TOKEN: ${{ steps.app.outputs.token }}",
-          "          GH_REPO: ${{ github.repository }}",
-          '        run: python3 "$ROLE_CHECK" trusted "$NUMBER"',
-        ].join("\n"),
-      );
-      expect(all[model]?.split("\n")[1], name).toBe(ready);
+      const runs = all.flatMap((step, at) => (step.includes(MODEL) || step.includes(`"$MODEL_RUN" ci `) ? [at] : []));
+      const conditions = runs.map((at) => all[at]?.match(/^ {8}if: (.*)$/m)?.[1]);
+      expect(conditions, name).toEqual(expected[name]);
+      runs.forEach((at, run) => {
+        expect(all[at - 1], name).toBe(
+          [
+            "      - name: Thread is still trusted",
+            `        if: ${conditions[run]}`,
+            "        env:",
+            "          GH_TOKEN: ${{ steps.app.outputs.token }}",
+            "          GH_REPO: ${{ github.repository }}",
+            '        run: python3 "$ROLE_CHECK" trusted "$NUMBER"',
+          ].join("\n"),
+        );
+      });
+    }
+  });
+
+  it("start the launcher only in a private repo", () => {
+    const pick = (name: string, isPrivate: boolean) =>
+      spawnSync(
+        "python3",
+        [".github/scripts/model_run.py", "pick", name, "--private", String(isPrivate), "--output", join(dir, "output.json")],
+        { encoding: "utf8" },
+      ).stdout.split("\n")[0];
+    for (const name of ["implementer", "analyst"]) {
+      expect(job(roles, name)).toContain(`"$MODEL_RUN" pick ${name} --private "\${{ ${PRIVATE_REPO} }}"`);
+      expect(pick(name, true), name).toBe("launcher=yes");
+      expect(pick(name, false), name).toBe("launcher=no");
     }
   });
 

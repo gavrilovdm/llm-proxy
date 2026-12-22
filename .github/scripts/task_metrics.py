@@ -16,6 +16,10 @@ ROLES = ("planner", "implementer", "reviewer", "release")
 TRACE_EXPORT = re.compile(r"^\d{4}-\d\d-\d\dT[\d:.]+Z \[[A-Z]+\] \[3P telemetry\] First traces export: (.*)$", re.M)
 CREDENTIAL = re.compile(r"(Basic|Bearer)(\s|%20)+\S+", re.I)
 WARNING_LENGTH = 300
+OUTPUT = "claude-execution-output.json"
+PUBLIC_OUTPUT = "run-summary.json"
+RECORD = "model-record.json"
+SESSION_LOG = Path(os.environ.get("HUB_MODELS_HOME") or Path.home() / ".hub-models") / "runs.jsonl"
 
 
 def run_summary(messages):
@@ -39,11 +43,53 @@ def run_summary(messages):
 
 
 def _failure(result):
+    if result.get("failure"):
+        return result["failure"]
     if result.get("subtype") == "error_max_turns":
         return "max-turns"
     if not result.get("is_error"):
         return None
     return "usage-limit" if "limit" in str(result.get("result", "")).lower() else "error"
+
+
+def _read_json(path):
+    try:
+        return json.loads(path.read_text()) if path.exists() else None
+    except ValueError:
+        return None
+
+
+def output_file(folder):
+    found = {path.name: path for path in sorted(Path(folder).rglob("*.json"))}
+    named = found.get(OUTPUT) or found.get(PUBLIC_OUTPUT)
+    return named or next((path for name, path in found.items() if name != RECORD), None)
+
+
+def role_models(output):
+    messages = _read_json(output) or []
+    published = next((m["role_models"] for m in reversed(messages) if m.get("role_models")), None)
+    if published:
+        return published
+    record = _read_json(output.with_name(RECORD))
+    if not record:
+        return []
+    models = list(record["entries"])
+    if not models or models[-1]["reason"]:
+        summary = run_summary(messages) or {}
+        models.append({**record["claude"], "minutes": summary.get("minutes", 0), "cost_usd": summary.get("cost_usd", 0),
+                       "reason": None})
+    return models
+
+
+def summary_with_models(output):
+    summary = run_summary(_read_json(output) or [])
+    if summary is None:
+        return None
+    models = role_models(output)
+    if not models:
+        return summary
+    return {**summary, "models": models, "cost_usd": round(sum(m["cost_usd"] for m in models), 6),
+            "minutes": round(sum(m["minutes"] for m in models), 2)}
 
 
 LIMIT_LINE = re.compile(r"hit your\b.*?\blimit.*", re.I)
@@ -68,7 +114,10 @@ def public_summary(messages):
 def _write_public_summary(source, target):
     if not source.exists():
         return 0
-    target.write_text(json.dumps(public_summary(json.loads(source.read_text()))))
+    messages, models = public_summary(json.loads(source.read_text())), role_models(source)
+    if messages and models:
+        messages[-1]["role_models"] = models
+    target.write_text(json.dumps(messages))
     return 0
 
 
@@ -111,7 +160,7 @@ def _trace_warning(reason):
 
 
 def llm_ran(job):
-    return any(s["name"].startswith("Run anthropics/claude-code-action") and s.get("conclusion") not in ("skipped", None)
+    return any(s["name"].startswith(("Run anthropics/claude-code-action", "Run the launcher")) and s.get("conclusion") not in ("skipped", None)
                for s in job.get("steps") or [])
 
 
@@ -124,15 +173,25 @@ def aggregate(issue, prs, runs):
     merged = [p["mergedAt"] for p in prs if p.get("mergedAt")]
     lead = _hours(issue["createdAt"], max(merged)) if merged and all(p.get("mergedAt") for p in prs) else None
     role_runs, cost, turns, minutes = {}, 0.0, 0, 0.0
-    failed = lost = no_record = denials = 0
+    failed = lost = no_record = denials = switches = session_runs = 0
+    models, by_provider = {}, {}
     for r in runs:
-        role_runs[r["role"]] = role_runs.get(r["role"], 0) + 1
+        if r.get("session"):
+            session_runs += 1
+        else:
+            role_runs[r["role"]] = role_runs.get(r["role"], 0) + 1
         failed += r["conclusion"] != "success"
         s = r["summary"]
         if s is None:
             no_record += 1
             continue
         cost += s["cost_usd"]
+        used = s.get("models") or [{"provider": "anthropic", "cost_usd": s["cost_usd"]}]
+        switches += len(used) - 1
+        for m in used:
+            by_provider[m["provider"]] = by_provider.get(m["provider"], 0) + m["cost_usd"]
+            if m.get("model") and m["model"] not in models.setdefault(r["role"], []):
+                models[r["role"]].append(m["model"])
         turns += s["turns"]
         minutes += s["minutes"]
         lost += s["lost_subagents"] > 0
@@ -149,6 +208,10 @@ def aggregate(issue, prs, runs):
         "runs_without_record": no_record,
         "permission_denials": denials,
         "llm_cost_usd": round(cost, 4),
+        "cost_by_provider": {name: round(value, 4) for name, value in sorted(by_provider.items())},
+        "models": models,
+        "switches": switches,
+        "session_runs": session_runs,
         "llm_turns": turns,
         "llm_minutes": round(minutes, 2),
         "review_rounds": len(verdicts),
@@ -310,8 +373,33 @@ def _download_summary(gh, run_id, role):
             gh("run", "download", str(run_id), "-n", f"role-run-{role}-{run_id}", "-D", tmp)
         except RuntimeError:
             return None
-        files = list(Path(tmp).rglob("*.json"))
-        return run_summary(json.loads(files[0].read_text())) if files else None
+        output = output_file(tmp)
+        return summary_with_models(output) if output else None
+
+
+def _origin(cwd):
+    res = subprocess.run(["git", "remote", "get-url", "origin"], cwd=cwd, capture_output=True, text=True)
+    found = re.search(r"([\w.-]+/[\w.-]+?)(?:\.git)?/?$", res.stdout.strip())
+    return found.group(1) if found else ""
+
+
+def session_runs(log, repo, branches):
+    if not repo or not log.exists():
+        return []
+    found = []
+    for line in log.read_text().splitlines():
+        try:
+            run = json.loads(line)
+        except ValueError:
+            continue
+        if run["repo"] != repo or run["branch"] not in branches:
+            continue
+        entries = run["entries"]
+        found.append({"role": run["role"], "session": True, "conclusion": "failure" if run["failure"] else "success",
+                      "summary": {"cost_usd": sum(e["cost_usd"] for e in entries), "turns": 0,
+                                  "minutes": sum(e["minutes"] for e in entries), "lost_subagents": 0,
+                                  "permission_denials": 0, "models": entries}})
+    return found
 
 
 def collect(gh, issue_number, pr_numbers):
@@ -322,7 +410,8 @@ def collect(gh, issue_number, pr_numbers):
         p = json.loads(gh("pr", "view", str(n), "--json", "number,createdAt,mergedAt,headRefName,comments"))
         p["owner"] = owner
         prs.append(p)
-    runs = list(_role_runs(gh, issue, prs, {p["headRefName"] for p in prs}))
+    branches = {p["headRefName"] for p in prs}
+    runs = [*_role_runs(gh, issue, prs, branches), *session_runs(SESSION_LOG, _origin(Path.cwd()), branches)]
     return aggregate(issue, prs, runs)
 
 
