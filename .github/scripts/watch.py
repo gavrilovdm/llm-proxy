@@ -11,25 +11,27 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import role_trace  # noqa: E402
+import task_metrics  # noqa: E402
+
 MAX_ATTEMPTS = 3
 STUCK_AFTER = timedelta(minutes=60)
 SILENT_AFTER = timedelta(minutes=15)
 LOOKBACK = timedelta(hours=24)
-RESET = re.compile(r"resets\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)", re.I)
 UNKNOWN_RESET_WAIT = timedelta(minutes=60)
 LIMIT = re.compile(r"hit your\b.*?\blimit.*", re.I)
 WATCH_SILENT_AFTER = timedelta(minutes=30)
 WATCH_WORKFLOW = "roles-watch.yml"
 HEARTBEAT_TITLE = "Roles watch is not running"
 ROLES = "roles.yml"
-LLM_JOBS = ("planner", "implementer", "reviewer")
-SUMMARY = Path(__file__).with_name("task_metrics.py")
 
 
 @dataclass(frozen=True)
 class Decision:
     action: str
     reason: str = ""
+    reset: datetime = None
 
 
 def _time(s):
@@ -37,17 +39,27 @@ def _time(s):
 
 
 def reset_at(text, failed_at):
-    m = RESET.search(text or "")
-    if not m:
+    reset = task_metrics.reset_info(text)
+    if not reset:
         return None
-    hour = int(m.group(1)) % 12 + (12 if m.group(3).lower() == "pm" else 0)
-    at = failed_at.replace(hour=hour, minute=int(m.group(2) or 0), second=0, microsecond=0)
-    return at if at >= failed_at else at + timedelta(days=1)
+    m, zone = reset
+    hour = int(m[1]) % 12 + (12 if m[3].lower() == "pm" else 0)
+    at = failed_at.astimezone(zone).replace(hour=hour, minute=int(m[2] or 0), second=0, microsecond=0)
+    for day in (at, at + timedelta(days=1)):
+        for fold in (0, 1):
+            utc = day.replace(fold=fold).astimezone(timezone.utc)
+            if utc >= failed_at and utc.astimezone(zone) == day:
+                return utc
+    return None
 
 
 def reset_clock(text):
-    m = RESET.search(text or "")
-    return f"{m.group(1)}:{m.group(2) or '00'}{m.group(3).lower()}" if m else None
+    reset = task_metrics.reset_info(text)
+    if not reset:
+        return None
+    m, zone = reset
+    suffix = "" if zone.key == "UTC" else f" ({zone.key})"
+    return f"{m[1]}:{m[2] or '00'}{m[3].lower()}{suffix}"
 
 
 def _reset_clause(text):
@@ -68,8 +80,8 @@ def decide(run, now):
         started = _time(run["run_started_at"])
         reset = reset_at(run["result_text"], started) or started + UNKNOWN_RESET_WAIT
         if now >= reset:
-            return Decision("rerun", "the usage limit has reset")
-        return Decision("wait", f"the usage limit resets at {reset:%H:%M} UTC")
+            return Decision("rerun", "the usage limit has reset", reset)
+        return Decision("wait", f"the usage limit resets at {reset:%H:%M} UTC", reset)
     if run["failure"] == "max-turns":
         return Decision("notify", "the run hit its turn limit (--max-turns) before it finished")
     if run["failure"] == "lost-subagent":
@@ -136,9 +148,7 @@ def run_gh(*args):
 
 
 def roles_failure(gh, run, jobs):
-    role = next(j["name"] for j in jobs if j["name"] in LLM_JOBS and j["conclusion"] != "skipped")
-    sys.path.insert(0, str(SUMMARY.parent))
-    import task_metrics
+    role = next(j["name"] for j in jobs if j["name"] in task_metrics.LLM_JOBS and j["conclusion"] != "skipped")
     with tempfile.TemporaryDirectory() as tmp:
         try:
             gh("run", "download", str(run["id"]), "-n", f"role-run-{role}-{run['id']}", "-D", tmp)
@@ -194,17 +204,19 @@ def latest_runs(gh, now):
             if jobs is None:
                 continue
             if workflow == ROLES:
-                jobs = [j for j in jobs if j["name"] in LLM_JOBS and j["conclusion"] != "skipped"]
+                jobs = [j for j in jobs if j["name"] in task_metrics.LLM_JOBS and j["conclusion"] != "skipped"]
                 if not jobs:
                     continue
             number = (run.get("pull_requests") or [{}])[0].get("number") or (_issue_number(gh, run) if workflow == ROLES else None)
-            if (workflow == ROLES and number is None) or (workflow, number) in seen:
+            role = jobs[0]["name"] if workflow == ROLES else workflow
+            key = (workflow, number, role)
+            if (workflow == ROLES and number is None) or key in seen:
                 continue
-            seen.add((workflow, number))
+            seen.add(key)
             failure, text = (None, "")
             if run["status"] == "completed" and run["conclusion"] != "success" and run["conclusion"] != "cancelled":
                 failure, text = failure_of(gh, run, jobs)
-            yield {**run, "workflow": workflow, "jobs": jobs, "number": number, "failure": failure, "result_text": text}
+            yield {**run, "workflow": workflow, "role": role, "jobs": jobs, "number": number, "failure": failure, "result_text": text}
 
 
 def _issue_number(gh, run):
@@ -282,10 +294,12 @@ def scan(gh, now, dry_run=False):
     for run in latest_runs(gh, now):
         d = decide(run, now)
         print(f"#{run['number']} run {run['id']} attempt {run['run_attempt']}: {d.action} {d.reason}".rstrip())
-        if dry_run or d.action in ("none", "wait"):
+        if dry_run or d.action == "none":
             continue
-        if d.action == "rerun":
-            gh("run", "rerun", str(run["id"]), "--failed")
+        if d.action in ("wait", "rerun"):
+            if d.action == "rerun":
+                gh("run", "rerun", str(run["id"]), "--failed")
+            role_trace.watch_event(run, run["role"], "backoff" if d.action == "wait" else "rerun", d.reset)
             continue
         notify(gh, run, d)
     for pr in open_role_prs(gh):

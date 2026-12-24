@@ -19,18 +19,29 @@
     ]
   },
   "kit": {
-    "version": "6fc108de2818e8e79ab305fe2117914020e09c74",
+    "version": "5cce26007e7da74753edf1899977fc51cb607ada",
     "files": {
-      ".github/scripts/model_run.py": "caa94ed8d18601b3364c11103de855acb1ed0bbd67eacc311689c9a8b8bab388",
+      ".github/scripts/comment_check.py": "d2d786cc22fcc1ead4caabf4516f495eca33747168de0839e58e6b9e7bedf4ac",
+      ".github/scripts/ids_check.py": "b6c7e8fdfa680c3991a3dc8d09080c265420ae7476533ca252c2e69b21fd9a88",
+      ".github/scripts/masking.py": "249f82c77afd5429aee600935128b7f597f86a1d0873a7ce2aa3aca14dd9c3cf",
+      ".github/scripts/model_run.py": "cc34c0ea313783d521d4e11c289322f0419f8de1e2d76368dd98e0c3667bb3d0",
       ".github/scripts/models.json": "1d04a7e5da23d6ac7bb3d853b12c53308826267f4b2bf21cc55768675dd48d1d",
-      ".github/scripts/report.py": "4d73e58651d9a31ae6a5d98ea908992d741ca237d95f329e2d377b498efb6381",
+      ".github/scripts/owner_paths.py": "4acd31edd5586b384ab2f58768eddc10a9af5ad5440127d68be39f528ecf76ad",
+      ".github/scripts/report.py": "9abfed815333fdfe64b7a7ebd9a3765f6dd9ba95bae68ca649ca249914421a5f",
+      ".github/scripts/required_checks.py": "caf7415bdd0a75a01c5c8354c76199e201247e02ceb79f478a6a44d8ac71383b",
+      ".github/scripts/requirement_status.py": "127609ada3d306bec7d81c24fe8eddefc4755247d09a878c678ba190958b0a07",
       ".github/scripts/review_findings.py": "d099ceff60a493f918829b49583ca8934e678f2ee02cd35249dd1c3c70a21b42",
-      ".github/scripts/role_check.py": "6ebaeaa750af160bd7d07608adc776510a30602b43811c6dee380a804423ef41",
-      ".github/scripts/task_metrics.py": "81275b6da2729fc669bd07a41748c0fb90945b34e740e42277528d1b7d41ecdd",
-      ".github/scripts/watch.py": "a5054510b359545908719ba091c9935bae3584c65f801260ad90827c01f9f7f4",
+      ".github/scripts/role_check.py": "ea9dd95e7a824af033c8b7920eff9a0412992bc95fa6fc2f061d4c230185b32f",
+      ".github/scripts/role_trace.py": "1db0a25c101201c0bab8ef5c30d521dc1d598d90a1fa3f0877988714f4fd905e",
+      ".github/scripts/small_fix.py": "b7cfa4a55624377d299062ce69639df1b75e5ad52bd33742900d26213482136f",
+      ".github/scripts/task_metrics.py": "3caa8d6953ed04a6fd553c2324c1b68a6d482480aa10fbd35e44782a7cf78cbc",
+      ".github/scripts/watch.py": "4536435d04ad0f20482813b9a3a34e83168ad98d99fb2ef93c5a790134fb7dc0",
       ".github/workflows/claude-code-review.yml": "6417f5fbc44c1c6c5c41f8e3e85107ba02d56ef708a8027e62b7ce3836ae6a53",
-      ".github/workflows/claude.yml": "fedd5a977801626a4a6f31229b82267c9c955a7a2807dbfad853e277e833f638",
-      ".github/workflows/roles.yml": "e4201a7ab157ebd6e248507e0d1cf741152406421a92a91d5b63cd05671750cb"
+      ".github/workflows/claude.yml": "f28f6b6394cd66d05544173f9b3688fa0cd13306b9fab072f03f553a81deab69",
+      ".github/workflows/plan-check.yml": "8b68a310a800318d2f75b05ed4b04337702235350c4cd02ab4b1ed62968cfbcb",
+      ".github/workflows/process-check.yml": "d9681a9716afb7dd74df4e3fae190f879eaa0a8f640fdfcd553f9c6222c358e7",
+      ".github/workflows/roles-watch.yml": "80a9395a40c6608ff9e2ecece5aae4ec178a607ccd189c823965393296db7b46",
+      ".github/workflows/roles.yml": "cc2f8e82e86fa8d76dfcbf587353b16c411e0694a774e3291233c050fb36a1d5"
     }
   }
 }

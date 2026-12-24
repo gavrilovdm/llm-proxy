@@ -10,9 +10,13 @@ import sys
 import tempfile
 from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import role_trace  # noqa: E402
 
 VERDICT = re.compile(r"^Verdict:\s*(approve-for-merge|changes-needed)\s+[0-9a-f]{7,40}\s*$", re.M)
-ROLES = ("planner", "implementer", "reviewer", "release")
+LLM_JOBS = ("planner", "implementer", "reviewer", "analyst")
 TRACE_EXPORT = re.compile(r"^\d{4}-\d\d-\d\dT[\d:.]+Z \[[A-Z]+\] \[3P telemetry\] First traces export: (.*)$", re.M)
 CREDENTIAL = re.compile(r"(Basic|Bearer)(\s|%20)+\S+", re.I)
 WARNING_LENGTH = 300
@@ -49,7 +53,8 @@ def _failure(result):
         return "max-turns"
     if not result.get("is_error"):
         return None
-    return "usage-limit" if "limit" in str(result.get("result", "")).lower() else "error"
+    text = str(result.get("result", ""))
+    return "usage-limit" if role_trace.QUOTA.search(text) or "usage limit" in text.lower() else "error"
 
 
 def _read_json(path):
@@ -68,16 +73,18 @@ def output_file(folder):
 def role_models(output):
     messages = _read_json(output) or []
     published = next((m["role_models"] for m in reversed(messages) if m.get("role_models")), None)
-    if published:
-        return published
+    return published or _recorded_models(output, messages)
+
+
+def _recorded_models(output, messages):
     record = _read_json(output.with_name(RECORD))
     if not record:
         return []
     models = list(record["entries"])
-    if not models or models[-1]["reason"]:
-        summary = run_summary(messages) or {}
-        models.append({**record["claude"], "minutes": summary.get("minutes", 0), "cost_usd": summary.get("cost_usd", 0),
-                       "reason": None})
+    summary = run_summary(messages)
+    if summary and (not models or models[-1]["reason"]):
+        models.append({**record["claude"], "minutes": summary["minutes"], "cost_usd": summary["cost_usd"],
+                       "failure": summary["failure"], "reason": None})
     return models
 
 
@@ -92,7 +99,36 @@ def summary_with_models(output):
             "minutes": round(sum(m["minutes"] for m in models), 2)}
 
 
-LIMIT_LINE = re.compile(r"hit your\b.*?\blimit.*", re.I)
+PUBLIC_LIMIT = re.compile(r"hit your (?:\d+-hour |session |weekly |monthly |usage )?limit\b", re.I)
+RESET = re.compile(r"resets\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b(?:\s*\(([^)\n]*)\))?", re.I)
+FAILURES = ("usage-limit", "unusable", "network", "error", "max-turns")
+
+
+def reset_info(text):
+    m = RESET.search(text or "")
+    if not m or not 1 <= int(m[1]) <= 12 or int(m[2] or 0) >= 60:
+        return None
+    if m[4] is None and text[m.end():].lstrip().startswith("("):
+        return None
+    zone = m[4] if m[4] is not None else "UTC"
+    if len(zone) > 128 or not re.fullmatch(r"[A-Za-z0-9_+-]+(?:/[A-Za-z0-9_+-]+)*", zone):
+        return None
+    try:
+        return m, ZoneInfo(zone)
+    except (ValueError, ZoneInfoNotFoundError):
+        return None
+
+
+def _numbers(data, fields):
+    return {k: v for k, v in (data or {}).items() if k in fields and isinstance(v, (int, float))}
+
+
+def _public_model(entry):
+    failure = entry.get("failure") if entry.get("failure") in FAILURES else None
+    return {**{k: entry[k] for k in ("role", "model", "provider", "effort")},
+            **_numbers(entry, ("minutes", "cost_usd")),
+            "tokens": _numbers(entry.get("tokens"), ("input", "cached_input", "output")),
+            "failure": failure, "reason": (failure or "fallback") if entry.get("reason") else None}
 
 
 def public_summary(messages):
@@ -101,24 +137,38 @@ def public_summary(messages):
     if not results:
         return []
     r = results[-1]
-    limit = LIMIT_LINE.search(str(r.get("result", "")))
-    text = limit.group(0)[:WARNING_LENGTH] if limit else "usage limit"
-    kept = ("type", "subtype", "is_error", "num_turns", "duration_ms", "total_cost_usd", "usage", "subagent_stats")
+    failure = _failure(r)
+    text = ""
+    if failure == "usage-limit":
+        result = str(r.get("result", ""))
+        limit, reset = PUBLIC_LIMIT.search(result), reset_info(result)
+        text = limit.group(0) if limit else "usage limit"
+        if reset:
+            text += " · " + reset[0].group(0)
     return [{
-        **{key: r[key] for key in kept if key in r},
+        "type": "result", "is_error": bool(r.get("is_error")), "failure": failure if failure in FAILURES else None,
+        **_numbers(r, ("num_turns", "duration_ms", "total_cost_usd")),
+        "usage": _numbers(r.get("usage"), ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")),
+        "subagent_stats": _numbers(r.get("subagent_stats"), ("spawned", "started_in_background", "completed")),
         "permission_denials": [{} for _ in r.get("permission_denials") or []],
-        "result": text if _failure(r) == "usage-limit" else "",
+        "result": text,
     }]
 
 
 def _write_public_summary(source, target):
     if not source.exists():
         return 0
-    messages, models = public_summary(json.loads(source.read_text())), role_models(source)
+    raw = json.loads(source.read_text())
+    messages, models = public_summary(raw), _recorded_models(source, raw)
     if messages and models:
-        messages[-1]["role_models"] = models
+        messages[-1]["role_models"] = [_public_model(m) for m in models]
     target.write_text(json.dumps(messages))
     return 0
+
+
+def is_finished(path):
+    summary = run_summary(_read_json(path) or [])
+    return summary is not None and summary["failure"] is None
 
 
 def is_attempt(path):
@@ -174,7 +224,7 @@ def aggregate(issue, prs, runs):
     lead = _hours(issue["createdAt"], max(merged)) if merged and all(p.get("mergedAt") for p in prs) else None
     role_runs, cost, turns, minutes = {}, 0.0, 0, 0.0
     failed = lost = no_record = denials = switches = session_runs = 0
-    models, by_provider = {}, {}
+    models, by_provider, outcomes = {}, {}, {}
     for r in runs:
         if r.get("session"):
             session_runs += 1
@@ -189,6 +239,13 @@ def aggregate(issue, prs, runs):
         used = s.get("models") or [{"provider": "anthropic", "cost_usd": s["cost_usd"]}]
         switches += len(used) - 1
         for m in used:
+            counts = outcomes.setdefault(m["provider"], {})
+            status = m.get("failure") or ("success" if "failure" in m else "unknown")
+            if m.get("reason") == "Codex is not installed":
+                status = "unusable"
+            counts[status] = counts.get(status, 0) + 1
+            if status == "unusable":
+                continue
             by_provider[m["provider"]] = by_provider.get(m["provider"], 0) + m["cost_usd"]
             if m.get("model") and m["model"] not in models.setdefault(r["role"], []):
                 models[r["role"]].append(m["model"])
@@ -210,6 +267,7 @@ def aggregate(issue, prs, runs):
         "llm_cost_usd": round(cost, 4),
         "cost_by_provider": {name: round(value, 4) for name, value in sorted(by_provider.items())},
         "models": models,
+        "provider_outcomes": outcomes,
         "switches": switches,
         "session_runs": session_runs,
         "llm_turns": turns,
@@ -362,7 +420,7 @@ def _role_runs(gh, issue, prs, branches):
             continue
         jobs = json.loads(gh("api", f"repos/{{owner}}/{{repo}}/actions/runs/{run['id']}/jobs", "--jq", ".jobs"))
         for job in jobs:
-            if job["name"] in ROLES[:3] and llm_ran(job):
+            if job["name"] in LLM_JOBS and llm_ran(job):
                 yield {"role": job["name"], "conclusion": job["conclusion"],
                        "summary": _download_summary(gh, run["id"], job["name"])}
 
@@ -469,6 +527,7 @@ def main(argv):
     u = sub.add_parser("save-unsaved")
     u.add_argument("dir")
     sub.add_parser("attempt").add_argument("file")
+    sub.add_parser("finished").add_argument("file")
     sub.add_parser("trace-health").add_argument("file")
     p = sub.add_parser("public-summary")
     p.add_argument("source")
@@ -480,6 +539,9 @@ def main(argv):
 
     if args.command == "public-summary":
         return _write_public_summary(Path(args.source), Path(args.target))
+    if args.command == "finished":
+        print("yes" if is_finished(Path(args.file)) else "no")
+        return 0
     if args.command == "attempt":
         print("yes" if is_attempt(Path(args.file)) else "no")
         return 0

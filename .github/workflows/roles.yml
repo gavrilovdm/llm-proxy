@@ -24,6 +24,7 @@ env:
   ROLE_CHECK: .roles-base/.github/scripts/role_check.py
   WATCH: .roles-base/.github/scripts/watch.py
   TASK_METRICS: .roles-base/.github/scripts/task_metrics.py
+  REQUIREMENT_STATUS: .roles-base/.github/scripts/requirement_status.py
   MODEL_RUN: .roles-base/.github/scripts/model_run.py
   NO_MERGE: >-
     --disallowed-tools "Bash(gh pr merge:*),Bash(gh pr close:*),Bash(gh api:*),Bash(git push --force:*)"
@@ -69,7 +70,11 @@ jobs:
             exit 0
           fi
           if ! outsiders=$(python3 "$ROLE_CHECK" trusted "$NUMBER"); then
-            gh issue comment "$NUMBER" --body "Role run skipped: text by someone other than the owner is in this thread or an issue it names (${outsiders:-could not be read}). Delete it, then add the label again, or finish by hand ($RUN_URL)."
+            if [ -z "$outsiders" ]; then
+              gh issue comment "$NUMBER" --body "Role run stopped: this thread could not be read, so nothing was done (the log says why). Re-run the failed job, or add the label again ($RUN_URL)." || true
+              echo "::error::the thread could not be read"; exit 1
+            fi
+            gh issue comment "$NUMBER" --body "Role run skipped: text by someone other than the owner is in this thread or an issue it names ($outsiders). Delete it, then add the label again, or finish by hand ($RUN_URL)."
             exit 0
           fi
           echo "ok=true" >> "$GITHUB_OUTPUT"
@@ -87,6 +92,17 @@ jobs:
         env:
           HUB_READ_TOKEN: ${{ secrets.HUB_READ_TOKEN }}
         run: git config --global url."https://x-access-token:${HUB_READ_TOKEN}@github.com/gavrilovdm/hub".insteadOf "https://github.com/gavrilovdm/hub"
+      - name: Install the hub plugin
+        if: steps.attempts.outputs.go == 'true'
+        # WORKAROUND: claude-code-action adds a marketplace only by git URL, and the managed settings'
+        # strictKnownMarketplaces accept only github sources (#249). Drop when the action takes owner/repo.
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          command -v claude >/dev/null || curl -fsSL https://claude.ai/install.sh | bash
+          claude plugin marketplace add gavrilovdm/hub || claude plugin marketplace update gavrilovdm
+          claude plugin install hub@gavrilovdm
+          claude plugin update hub@gavrilovdm
+          claude plugin list
       - name: Telemetry to Langfuse
         if: steps.attempts.outputs.go == 'true'
         env:
@@ -126,7 +142,8 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           GH_REPO: ${{ github.repository }}
         run: python3 "$ROLE_CHECK" trusted "$NUMBER"
-      - uses: anthropics/claude-code-action@v1
+      - id: claude
+        uses: anthropics/claude-code-action@v1
         if: steps.attempts.outputs.go == 'true'
         with:
           github_token: ${{ steps.app.outputs.token }}
@@ -135,8 +152,6 @@ jobs:
           show_full_output: ${{ github.event.repository.private == true }}
           # SECURITY: role jobs start only on the owner's label or on PRs whose branch is in this repo, never on a fork, and only when nobody but the owner and bots wrote in the thread; the default would deny code-running commands on the Apps' own PRs.
           restrict_untrusted_prs: "false"
-          plugin_marketplaces: https://github.com/gavrilovdm/hub.git
-          plugins: hub@gavrilovdm
           prompt: |
             You are the planner role (hub engineering/roles.md) in ${{ github.repository }}.
             This repository is ${{ github.event.repository.private == true && 'private' || 'public' }}, hub is private. In a public repository never quote, copy or summarise hub files, tokens or environment values in a file, commit, comment or PR.
@@ -218,6 +233,10 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
         run: python3 "$TASK_METRICS" run-health "$RUNNER_TEMP/claude-execution-output.json" --git
+      - name: Trace Claude errors and backoff
+        if: ${{ !cancelled() && steps.attempts.outputs.go == 'true' }}
+        continue-on-error: true
+        run: python3 .roles-base/.github/scripts/role_trace.py "$RUNNER_TEMP/claude-execution-output.json" planner "${{ steps.claude.outcome }}"
       - name: Trace health
         if: ${{ !cancelled() && steps.attempts.outputs.go == 'true' }}
         continue-on-error: true
@@ -272,7 +291,11 @@ jobs:
             exit 0
           fi
           if ! outsiders=$(python3 "$ROLE_CHECK" trusted "$NUMBER"); then
-            gh issue comment "$NUMBER" --body "Role run skipped: text by someone other than the owner is in this thread or an issue it names (${outsiders:-could not be read}). Delete it, then add the label again, or finish by hand ($RUN_URL)."
+            if [ -z "$outsiders" ]; then
+              gh issue comment "$NUMBER" --body "Role run stopped: this thread could not be read, so nothing was done (the log says why). Re-run the failed job, or add the label again ($RUN_URL)." || true
+              echo "::error::the thread could not be read"; exit 1
+            fi
+            gh issue comment "$NUMBER" --body "Role run skipped: text by someone other than the owner is in this thread or an issue it names ($outsiders). Delete it, then add the label again, or finish by hand ($RUN_URL)."
             exit 0
           fi
           echo "ok=true" >> "$GITHUB_OUTPUT"
@@ -341,6 +364,14 @@ jobs:
         run: |
           if [ ! -f "$MODEL_RUN" ]; then echo "no matrix on the default branch yet: the model stays the default one"; exit 0; fi
           python3 "$MODEL_RUN" pick implementer --private "${{ github.event.repository.private == true }}" --output "$RUNNER_TEMP/claude-execution-output.json" >> "$GITHUB_OUTPUT"
+      - name: Requirements that are left
+        if: steps.ready.outputs.go == 'true' && github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if [ ! -f "$REQUIREMENT_STATUS" ]; then echo "no requirement_status.py on the default branch yet"; exit 0; fi
+          python3 "$REQUIREMENT_STATUS" fetch "$NUMBER" > "$RUNNER_TEMP/left.md" || true
       - name: Task text
         id: task
         if: steps.ready.outputs.go == 'true'
@@ -380,8 +411,11 @@ jobs:
             push fails too, say so in your final message and stop: nothing is done.
             The run ends when you stop: commit and push before your final message; nothing unpushed survives.
             Commit with the trailer "Role: implementer". Never review, approve or merge.
+            On a PR the output of `requirement_status.py fetch` follows, when there is one: the requirements it lists are what is left.
+            Only the check sets a status: never write or claim one yourself.
         run: |
           printf '%s\n' "$TASK" > "$RUNNER_TEMP/task.md"
+          if [ -f "$RUNNER_TEMP/left.md" ]; then cat "$RUNNER_TEMP/left.md" >> "$RUNNER_TEMP/task.md"; fi
           { echo "text<<END_OF_TASK"; cat "$RUNNER_TEMP/task.md"; echo "END_OF_TASK"; } >> "$GITHUB_OUTPUT"
       - name: Thread is still trusted
         if: steps.ready.outputs.go == 'true' && steps.model.outputs.launcher == 'yes'
@@ -402,6 +436,17 @@ jobs:
             git clone -q --depth 1 https://github.com/gavrilovdm/hub "$hub" || echo "hub cannot be read here"
           fi
           python3 "$MODEL_RUN" ci implementer --task "$RUNNER_TEMP/task.md" --output "$RUNNER_TEMP/claude-execution-output.json" --hub "$hub" >> "$GITHUB_OUTPUT"
+      - name: Install the hub plugin
+        if: steps.ready.outputs.go == 'true' && steps.launcher.outputs.fallback != 'no'
+        # WORKAROUND: claude-code-action adds a marketplace only by git URL, and the managed settings'
+        # strictKnownMarketplaces accept only github sources (#249). Drop when the action takes owner/repo.
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          command -v claude >/dev/null || curl -fsSL https://claude.ai/install.sh | bash
+          claude plugin marketplace add gavrilovdm/hub || claude plugin marketplace update gavrilovdm
+          claude plugin install hub@gavrilovdm
+          claude plugin update hub@gavrilovdm
+          claude plugin list
       - name: Thread is still trusted
         if: steps.ready.outputs.go == 'true' && steps.launcher.outputs.fallback != 'no'
         env:
@@ -418,8 +463,6 @@ jobs:
           show_full_output: ${{ github.event.repository.private == true }}
           # SECURITY: role jobs start only on the owner's label or on PRs whose branch is in this repo, never on a fork, and only when nobody but the owner and bots wrote in the thread; the default would deny code-running commands on the Apps' own PRs.
           restrict_untrusted_prs: "false"
-          plugin_marketplaces: https://github.com/gavrilovdm/hub.git
-          plugins: hub@gavrilovdm
           prompt: |
             ${{ steps.launcher.outputs.note }}
             ${{ steps.task.outputs.text }}
@@ -469,6 +512,10 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
         run: python3 "$TASK_METRICS" run-health "$RUNNER_TEMP/claude-execution-output.json" --git
+      - name: Trace Claude errors and backoff
+        if: ${{ !cancelled() && steps.ready.outputs.go == 'true' && steps.claude.conclusion != 'skipped' }}
+        continue-on-error: true
+        run: python3 .roles-base/.github/scripts/role_trace.py "$RUNNER_TEMP/claude-execution-output.json" implementer "${{ steps.claude.outcome }}"
       - name: Trace health
         if: ${{ !cancelled() && steps.ready.outputs.go == 'true' && steps.claude.conclusion != 'skipped' }}
         continue-on-error: true
@@ -523,7 +570,11 @@ jobs:
             exit 0
           fi
           if ! outsiders=$(python3 "$ROLE_CHECK" trusted "$NUMBER"); then
-            gh issue comment "$NUMBER" --body "Role run skipped: text by someone other than the owner is in this thread or an issue it names (${outsiders:-could not be read}). Delete it, then add the label again, or finish by hand ($RUN_URL)."
+            if [ -z "$outsiders" ]; then
+              gh issue comment "$NUMBER" --body "Role run stopped: this thread could not be read, so nothing was done (the log says why). Re-run the failed job, or add the label again ($RUN_URL)." || true
+              echo "::error::the thread could not be read"; exit 1
+            fi
+            gh issue comment "$NUMBER" --body "Role run skipped: text by someone other than the owner is in this thread or an issue it names ($outsiders). Delete it, then add the label again, or finish by hand ($RUN_URL)."
             exit 0
           fi
           echo "ok=true" >> "$GITHUB_OUTPUT"
@@ -596,8 +647,10 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           GH_REPO: ${{ github.repository }}
         run: python3 "$ROLE_CHECK" trusted "$NUMBER"
-      - uses: anthropics/claude-code-action@v1
+      - id: claude
+        uses: anthropics/claude-code-action@v1
         if: steps.attempts.outputs.go == 'true'
+        continue-on-error: true
         with:
           github_token: ${{ steps.app.outputs.token }}
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -634,7 +687,7 @@ jobs:
             Verdict: approve-for-merge ${{ github.event.pull_request.head.sha }}
             Verdict: changes-needed ${{ github.event.pull_request.head.sha }}
           claude_args: >-
-            --max-turns 30
+            --max-turns 60
             ${{ steps.model.outputs.claude_args }}
             --debug-file ${{ runner.temp }}/claude-debug.log
             --allowed-tools "Read,Glob,Grep,WebFetch(domain:docs.github.com),Bash(gh issue view:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),Bash(gh pr checks:*),Bash(git log:*),Bash(git diff:*),Bash(git show:*)"
@@ -645,7 +698,12 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           REVIEWER: ${{ steps.app.outputs.app-slug }}
           HEAD: ${{ github.event.pull_request.head.sha }}
+          CLAUDE: ${{ steps.claude.outcome }}
         run: |
+          if [ "$CLAUDE" != "success" ] && [ "$(python3 "$TASK_METRICS" finished "$RUNNER_TEMP/claude-execution-output.json")" != "yes" ]; then
+            echo "::error::the reviewer did not finish, see the Claude step above"
+            exit 1
+          fi
           body=$(gh pr view "$NUMBER" --json comments --jq "[.comments[] | select(.author.login == \"$REVIEWER\" and (.body | contains(\"Verdict:\")))] | last | .body // \"\"")
           last=$(printf '%s\n' "$body" | grep -v '^[[:space:]]*$' | tail -n 1)
           if ! printf '%s\n' "$last" | grep -Eq "^Verdict: (approve-for-merge|changes-needed) ${HEAD:0:7}[0-9a-f]*[[:space:]]*$"; then
@@ -691,6 +749,10 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
         run: python3 "$TASK_METRICS" run-health "$RUNNER_TEMP/claude-execution-output.json"
+      - name: Trace Claude errors and backoff
+        if: ${{ !cancelled() && steps.attempts.outputs.go == 'true' }}
+        continue-on-error: true
+        run: python3 .roles-base/.github/scripts/role_trace.py "$RUNNER_TEMP/claude-execution-output.json" reviewer "${{ steps.claude.outcome }}"
       - name: Trace health
         if: ${{ !cancelled() && steps.attempts.outputs.go == 'true' }}
         continue-on-error: true
@@ -764,7 +826,7 @@ jobs:
           if [ "$SENDER" != "$OWNER" ] && ! printf '%s\n' $ROLE_APPS | grep -vxF '[bot]' | grep -qxF "$SENDER"; then
             echo "role:analyse from $SENDER ignored"; exit 0
           fi
-          if ! python3 "$ROLE_CHECK" trusted "$NUMBER"; then echo "outside text in the thread"; exit 0; fi
+          if ! outsiders=$(python3 "$ROLE_CHECK" trusted "$NUMBER"); then [ -n "$outsiders" ] || { echo "::error::the thread could not be read"; exit 1; }; echo "outside text in the thread"; exit 0; fi
           if python3 "$ROLE_CHECK" attempts analyst "$NUMBER"; then echo "go=true" >> "$GITHUB_OUTPUT"
           else python3 "$ROLE_CHECK" card analyst "$NUMBER" --run-url "$RUN_URL" --outcome limit-reached; fi
       - name: Telemetry to Langfuse
@@ -856,7 +918,7 @@ jobs:
             ${{ steps.launcher.outputs.note }}
             ${{ steps.task.outputs.text }}
           claude_args: >-
-            --max-turns 20
+            --max-turns 40
             ${{ steps.model.outputs.claude_args }}
             --debug-file ${{ runner.temp }}/claude-debug.log
             --allowed-tools "Read,Glob,Grep,Bash(gh issue view:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh run view:*),Bash(gh run download:*),Bash(gh issue comment:*)"
@@ -883,6 +945,10 @@ jobs:
           path: ${{ runner.temp }}/run-summary.json
           if-no-files-found: ignore
           retention-days: 90
+      - name: Trace Claude errors and backoff
+        if: ${{ !cancelled() && steps.attempts.outputs.go == 'true' && steps.claude.conclusion != 'skipped' }}
+        continue-on-error: true
+        run: python3 .roles-base/.github/scripts/role_trace.py "$RUNNER_TEMP/claude-execution-output.json" analyst "${{ steps.claude.outcome }}"
       - name: Trace health
         if: ${{ !cancelled() && steps.attempts.outputs.go == 'true' && steps.claude.conclusion != 'skipped' }}
         continue-on-error: true
@@ -923,6 +989,60 @@ jobs:
         run: |
           python3 "$ROLE_CHECK" more "$NUMBER"
           gh issue edit "$NUMBER" --remove-label role:more
+
+  requirements:
+    if: >-
+      vars.ROLE_REVIEWER_APP_ID != '' &&
+      github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      toJSON(github.event.workflow_run.pull_requests) != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      issues: read
+      pull-requests: read
+    concurrency:
+      group: roles-requirements-${{ github.repository }}-${{ github.event.workflow_run.pull_requests[0].number }}
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.ROLE_REVIEWER_APP_ID }}
+          private-key: ${{ secrets.ROLE_REVIEWER_APP_KEY }}
+      - uses: actions/checkout@v4
+        with:
+          path: .roles-base
+          ref: ${{ github.event.repository.default_branch }}
+      - name: Build the requirements file
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          COMMIT: ${{ github.event.workflow_run.head_sha }}
+        run: python3 "$REQUIREMENT_STATUS" build "$NUMBER" --commit "$COMMIT" --run-url "$RUN_URL" --out "$RUNNER_TEMP/requirements.json"
+      - name: Keep the requirements file
+        uses: actions/upload-artifact@v4
+        with:
+          name: requirements
+          path: ${{ runner.temp }}/requirements.json
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 90
+      - name: Card
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          ROLE_ATTEMPTS: ${{ vars.ROLE_ATTEMPTS }}
+          COMMIT: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          if [ -f "$RUNNER_TEMP/requirements.json" ]; then
+            python3 "$ROLE_CHECK" requirements "$NUMBER" --file "$RUNNER_TEMP/requirements.json"
+          else
+            python3 "$ROLE_CHECK" requirements "$NUMBER" --clear "$COMMIT"
+          fi
 
   release:
     if: >-
