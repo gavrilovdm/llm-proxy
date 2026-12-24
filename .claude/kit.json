@@ -16,6 +16,16 @@
     "watched_workflows": [
       "Roles",
       "Claude Code Review"
+    ],
+    "required_checks": [
+      {
+        "workflow": "Tests",
+        "check": "test"
+      },
+      {
+        "workflow": "Process check",
+        "check": "process"
+      }
     ]
   },
   "kit": {

@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -85,15 +85,28 @@ describe("role verdicts in a public repo", () => {
   const calls = () => read(join(dir, "calls.log"));
 
   const gateOn = (comments: unknown[]) => {
-    const planCheck = {
+    const passed = (workflowName: string, name: string) => ({
       __typename: "CheckRun",
-      workflowName: "Plan check",
-      name: "plan",
+      workflowName,
+      name,
       status: "COMPLETED",
       conclusion: "SUCCESS",
-    };
+    });
+    const kit = JSON.parse(read(".claude/kit.json"));
+    const required = kit.settings.required_checks.map((c: { workflow: string; check: string }) =>
+      passed(c.workflow, c.check),
+    );
     roleCheck(["gate", "7"], {
-      "pr view 7": { headRefOid: HEAD, commits: [], files: [], comments, statusCheckRollup: [planCheck] },
+      "pr view 7": {
+        headRefOid: HEAD,
+        body: "",
+        changedFiles: 0,
+        commits: [],
+        comments,
+        statusCheckRollup: [passed("Plan check", "plan"), ...required],
+      },
+      "pulls/7/files": [],
+      "contents/.claude/kit.json": kit,
       "issues/7/comments": comments,
       "statuses/": {},
       "pr comment 7": {},
@@ -358,6 +371,15 @@ describe("role workflows in a public repo", () => {
     }
   });
 
+  it("name required checks that exist", () => {
+    const { settings } = JSON.parse(read(".claude/kit.json"));
+    const files = readdirSync(".github/workflows").map((name) => read(join(".github/workflows", name)));
+    for (const { workflow, check } of settings.required_checks) {
+      const file = files.find((text) => text.match(/^name: (.*)$/m)?.[1] === workflow) ?? "";
+      expect(job(file, check), `${workflow} / ${check}`).not.toBe("");
+    }
+  });
+
   it("publish nothing but the run numbers in a public repo", () => {
     const uploadsIn = (text: string) => text.split("uses: actions/upload-artifact@").length - 1;
     const publishes = /upload-artifact@|save-unsaved|RESTORE\.md/;
@@ -371,7 +393,11 @@ describe("role workflows in a public repo", () => {
       expect(open[0]?.match(/^ +path: (.*)$/m)?.[1], name).toBe("${{ runner.temp }}/run-summary.json");
       uploads += uploadsIn(job(roles, name));
     }
-    expect(uploadsIn(roles)).toBe(uploads);
+    const requirements = steps("requirements").filter((step) => publishes.test(step));
+    expect(requirements).toHaveLength(1);
+    expect(requirements[0]?.match(/^ +path: (.*)$/m)?.[1]).toBe("${{ runner.temp }}/requirements.json");
+    expect(job(roles, "requirements")).not.toContain("claude-execution-output");
+    expect(uploadsIn(roles)).toBe(uploads + 1);
     expect(uploadsIn(review)).toBe(0);
   });
 });
