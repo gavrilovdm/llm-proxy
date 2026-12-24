@@ -54,7 +54,7 @@ def added_lines(base: str) -> dict[str, set[int]]:
     path = None
     in_header = False
     diff = git(
-        "diff", "-U0", "-M", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/",
+        "diff", "-U0", "-M", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "--src-prefix=a/", "--dst-prefix=b/",
         "--diff-filter=AMR", f"{base}...HEAD",
     )
     for line in diff.split("\n"):
@@ -181,7 +181,7 @@ def main(argv: list[str]) -> int:
         return 2
     try:
         added = added_lines(argv[1])
-        problems = [line for path in sorted(added) for line in judge(path, git("show", f"HEAD:{path}"), added[path])]
+        problems = [line for path in sorted(added) for line in judge(path, git("show", "--no-textconv", f"HEAD:{path}"), added[path])]
     except UsageError as error:
         print(f"comment check: {error}", file=sys.stderr)
         return 2

@@ -15,6 +15,10 @@ HEADING = re.compile(r"^(#{1,6})\s+(.*?)[\s#:]*$")
 FENCE = re.compile(r"^\s*(```|~~~)")
 SPAN = re.compile(r"(`+)(.+?)\1")
 BARE_TEST = re.compile(r"test_\w+")
+QUALIFIED_TEST = re.compile(r"(?:[\w./-]+::)*(?:\w+\.)*(test_\w+)(?:\(\))?")
+TEST_LIKE = re.compile(r"\btest_\w+\b(?!\.\w|/)|(?<![.\w])(?:it|test)(?:\.\w+)*\(")
+LIST_ITEM = re.compile(r"^(\s*)(?:[-*+]|\d+[.)])\s+(.*)$")
+CRITERION = re.compile(r"[*_]*(R\d[^:`]*)")
 SCRIPT_EXTENSIONS = "js|jsx|ts|tsx|mjs|cjs"
 TEST_FILE = re.compile(
     rf"(^|/)(test_[^/]*\.py|[^/]*_test\.py|[^/]*_test\.go|[^/]*\.rs|[^/]*\.(test|spec)\.({SCRIPT_EXTENSIONS}))$"
@@ -85,7 +89,7 @@ def requirement_texts(spec: str) -> dict[int, str]:
 
 
 def base_text(base: str, path: Path) -> str | None:
-    result = subprocess.run(["git", "show", f"{base}:{path.as_posix()}"], capture_output=True, text=True)
+    result = subprocess.run(["git", "show", "--no-textconv", f"{base}:{path.as_posix()}"], capture_output=True, text=True)
     return result.stdout if result.returncode == 0 else None
 
 
@@ -139,7 +143,9 @@ def test_names(text: str) -> list[tuple[str, set[int]]]:
 
 def added_lines(base: str, path: str) -> str:
     result = subprocess.run(
-        ["git", "-c", "core.quotepath=off", "diff", "-U0", f"{base}...HEAD", "--", path], capture_output=True, text=True
+        ["git", "-c", "core.quotepath=off", "diff", "-U0", "--no-ext-diff", "--no-textconv", "--text", f"{base}...HEAD",
+         "--", path],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
     )
     if result.returncode != 0:
         raise UsageError(f"git diff failed: {result.stderr.strip()}")
@@ -176,11 +182,48 @@ def section(text: str, title: str) -> list[str] | None:
     return None
 
 
-def span_ids(span: str) -> set[int]:
+def tests_in_span(span: str) -> list[tuple[str, set[int]]]:
     text = span.strip().strip("`").strip()
     if BARE_TEST.fullmatch(text):
-        return {int(p[1:]) for p in text.lower().split("_")[1:] if re.fullmatch(r"r\d+", p)}
-    return {n for _, cited in test_names(text) for n in cited}
+        return [(text, {int(p[1:]) for p in text.lower().split("_")[1:] if re.fullmatch(r"r\d+", p)})]
+    return test_names(text)
+
+
+def named_tests(spec: str) -> dict[int, list[str]]:
+    named: dict[int, list[str]] = {}
+    for line in section(spec, "acceptance criteria") or []:
+        for _, span in SPAN.findall(line):
+            for name, cited in tests_in_span(span):
+                for n in cited:
+                    if name not in named.setdefault(n, []):
+                        named[n].append(name)
+    return named
+
+
+def uncited_tests(spec: str) -> list[tuple[str, list[int]]]:
+    found: list[tuple[str, list[int]]] = []
+    ids: list[int] = []
+    depth = 0
+    for line in section(spec, "acceptance criteria") or []:
+        item = LIST_ITEM.match(line)
+        criterion = CRITERION.match(item.group(2)) if item else None
+        if criterion:
+            ids, depth = [int(n) for n in TOKEN.findall(criterion.group(1))], len(item.group(1))
+        elif item and len(item.group(1)) <= depth:
+            ids = []
+        for _, span in SPAN.findall(line):
+            if TEST_LIKE.search(span) and not any(cited for _, cited in tests_in_span(span)):
+                qualified = QUALIFIED_TEST.fullmatch(span.strip())
+                found.append((qualified.group(1) if qualified else span.strip(), ids))
+    return found
+
+
+def tests_without_id(spec: str) -> dict[int, list[str]]:
+    found: dict[int, list[str]] = {}
+    for name, ids in uncited_tests(spec):
+        for n in ids:
+            found.setdefault(n, []).append(name)
+    return found
 
 
 def new_spec_problems(prefix: str, spec: str, ids: list[int]) -> list[str]:
@@ -188,11 +231,12 @@ def new_spec_problems(prefix: str, spec: str, ids: list[int]) -> list[str]:
     rewrites = section(spec, "tests this change rewrites")
     if rewrites is None or not any(line.strip() for line in rewrites):
         problems.append(f"{prefix} spec.md has no '## Tests this change rewrites' section with a line (write '- none')")
-    criteria = section(spec, "acceptance criteria")
-    if criteria is None:
+    if section(spec, "acceptance criteria") is None:
         return problems + [f"{prefix} spec.md has no '## Acceptance criteria' section naming a test per requirement"]
-    named = {n for line in criteria for _, span in SPAN.findall(line) for n in span_ids(span)}
+    named = named_tests(spec)
     problems += [f"{prefix} R{n} has no test named in backticks under Acceptance criteria" for n in ids if n not in named]
+    problems += [f"{prefix} the test {name} under Acceptance criteria belongs to no ID: start its list item with one, as `- R1:`"
+                 for name, owners in uncited_tests(spec) if not owners]
     return problems
 
 

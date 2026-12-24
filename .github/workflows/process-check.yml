@@ -22,9 +22,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
 
       - name: Refs, board and questions
         env:
           # SECURITY: the board is a user project; GITHUB_TOKEN cannot read it. PROJECT_READ_TOKEN: a classic PAT with repo and read:project.
           GH_TOKEN: ${{ secrets.PROJECT_READ_TOKEN || github.token }}
-        run: python3 .github/scripts/process_check.py "${{ github.event.pull_request.number || github.event.issue.number }}" --repo "${{ github.repository }}"
+        run: |
+          script="$GITHUB_WORKSPACE/.github/scripts/process_check.py"
+          if [ -f "$script" ]; then python3 "$script" "${{ github.event.pull_request.number || github.event.issue.number }}" --repo "${{ github.repository }}"
+          else echo "::warning::process_check.py is not on the default branch, so it did not run"; fi
