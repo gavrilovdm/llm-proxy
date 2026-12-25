@@ -1,43 +1,47 @@
-# Intent: Проекты за прокси могут пользоваться подпиской ChatGPT
+# Intent: Projects behind the proxy can use the ChatGPT subscription
 
-- **Requested by:** владелец, [issue #14](https://github.com/gavrilovdm/llm-proxy/issues/14)
+- **Requested by:** the owner, [issue #14](https://github.com/gavrilovdm/llm-proxy/issues/14)
 - **Date:** 2026-12-22
 - **Status:** accepted
 
 ## Problem
 
-> давай добавим в прокси мою подписку openai со всем необходимым инструментарием
+> let's add my openai subscription to the proxy with all the necessary tooling
 
-Прокси тратит только сессию Claude Code. Подписка ChatGPT у владельца уже есть, но проекты за прокси ею пользоваться не могут: запрос к модели `gpt-*` уходит в Anthropic и заканчивается ошибкой.
+(translated from Russian)
+
+The proxy spends only the Claude Code session. The owner already has a ChatGPT subscription, but the projects behind the proxy cannot use it: a request to a `gpt-*` model goes to Anthropic and ends in an error.
 
 ## Desired outcome
 
-- Проект указывает модель `gpt-*`, оставляет тот же ключ `cpx_` и тот же адрес, и получает ответ за счёт подписки ChatGPT.
-- Через неё работает то же, что проекты уже получают от Claude: стриминг, вызов инструментов, ответ по JSON-схеме, картинки на входе.
-- Доступен родной формат OpenAI `/v1/responses` и встроенный веб-поиск OpenAI.
-- Владелец входит и выходит одной командой, видит состояние обеих подписок и не перелогинивается, пока сессия жива.
-- Модели подписки видны в списке моделей, а их расход виден в дашборде и отчёте рядом с Claude.
-- Когда лимит подписки исчерпан, проект получает понятную ошибку. На другую подписку прокси сам не переключается.
+- A project names a `gpt-*` model, keeps the same `cpx_` key and the same address, and gets an answer at the expense of the ChatGPT subscription.
+- Everything the projects already get from Claude works through it: streaming, tool calls, answers by a JSON schema, images in the input.
+- OpenAI's native `/v1/responses` format and OpenAI's built-in web search are available.
+- The owner signs in and out with one command, sees the state of both subscriptions and does not sign in again while the session is alive.
+- The subscription's models are visible in the model list, and their usage is visible in the dashboard and the report next to Claude.
+- When the subscription's limit is used up, the project gets a clear error. The proxy does not switch to the other subscription by itself.
 
 ## Affected users and systems
 
-- Владелец: второй вход и вторая подписка, лимиты которой общие с его собственной работой в ChatGPT.
+- The owner: a second sign-in and a second subscription, whose limits are shared with the owner's own work in ChatGPT.
 - `llm-proxy`.
-- Проекты за прокси: `ai-agent-layer`, `vacancy-parser`, `job-agent`, `gavrisalive`, `landing-factory`. Менять их не нужно, переход на `gpt-*` каждый выбирает отдельно.
+- Projects behind the proxy: `ai-agent-layer`, `vacancy-parser`, `job-agent`, `gavrisalive`, `landing-factory`. They need no changes; each one chooses to move to `gpt-*` separately.
 
 ## Constraints
 
-- Запросы к моделям Claude ведут себя как раньше: `tests/consumer-contracts.test.ts` проходит без правок.
-- Прокси запускается и работает, когда выполнен вход только в одну из подписок.
-- Только официальный доступ OpenAI к подписке: [ChatGPT plan usage in your open-source app](https://developers.openai.com/siwc/token-sharing-open-source). Без внутренних адресов ChatGPT и без выдачи себя за Codex.
-- Этот доступ находится в режиме preview и [не принимает часть параметров](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations), например `temperature` и `max_output_tokens`.
-- Токены OpenAI хранятся не слабее токенов Claude: только на машине владельца, не попадают в логи, трейсы и git.
-- К `gpt-*` допускаются все подключённые проекты, отдельного списка нет (решение владельца, 2026-12-22):
+- Requests to Claude models behave as before: `tests/consumer-contracts.test.ts` passes without edits.
+- The proxy starts and works when only one of the subscriptions is signed in.
+- Only OpenAI's official access to the subscription: [ChatGPT plan usage in your open-source app](https://developers.openai.com/siwc/token-sharing-open-source). No internal ChatGPT addresses and no posing as Codex.
+- This access is in preview and [does not accept some parameters](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations), for example `temperature` and `max_output_tokens`.
+- OpenAI tokens are stored no less securely than Claude tokens: only on the owner's machine, and they do not get into logs, traces or git.
+- All connected projects are allowed to use `gpt-*`, there is no separate list (the owner's decision, 2026-12-22):
 
-  > я думаю можно пустить все проекты, т.к. все-равно чтобы юзать llm-proxy нужно его подключить в проект, а там уже по инструкции будут добавлено имя проекта если надо и прочие нюансы
+  > I think we can let all projects in, because to use llm-proxy you have to connect it to the project anyway, and there, following the instructions, the project name will be added if needed, along with the other details
 
-  Поэтому `AGENT_SETUP.md` должен говорить при подключении проекта: как указать имя проекта, что лимит ChatGPT общий с владельцем и что доступ OpenAI рассчитан на open-source и локально запущенные приложения.
+  (translated from Russian)
+
+  So `AGENT_SETUP.md` must say, when a project is connected: how to give the project's name, that the ChatGPT limit is shared with the owner, and that OpenAI's access is meant for open-source and locally run applications.
 
 ## Open questions
 
-Нет.
+None.
