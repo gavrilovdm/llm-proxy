@@ -10,7 +10,7 @@ import { invalidRequest, OpenAiFailure } from "./failure.js";
 import { resolveOpenAiModel, toModelEntries, type ModelEntry } from "./models.js";
 import { NativeResponse } from "./native-response.js";
 import { prepareResponsesRequest, type PreparedRequest } from "./responses-request.js";
-import { prepareSearchRequest } from "./search-request.js";
+import { prepareSearchRequest, searchOutput } from "./search-request.js";
 import { openAiAccessToken, openResponseStream, type OpenAiUpstream } from "./stream.js";
 
 const MODEL_LIST_TIMEOUT_MS = 5_000;
@@ -89,7 +89,7 @@ export async function forwardSearch(
       stream: false,
       messages: search.commands,
       prepare: () => prepareSearchRequest(search),
-      reply: () => nativeReply((native) => ({ output: native.text })),
+      reply: () => nativeReply((native) => searchOutput(native.text, native.final)),
     },
     request,
     response,
