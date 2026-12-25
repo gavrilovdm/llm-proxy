@@ -155,6 +155,10 @@ later sign-in to Claude. The session lives in
   `web_search_options` (links come back in `annotations`).
 - **`/v1/responses`:** the native format, `gpt-*` models only. Nothing is stored
   at OpenAI, so `previous_response_id`, `conversation` and `background` return 400.
+- **`/v1/alpha/search`:** web search for Codex (>= 0.7.0), when Codex uses the
+  proxy as a model provider. Set `supports_standalone_web_search = true` in the
+  provider's entry of its config. Each search is one more model call on your plan.
+  Screenshots and image results are not available.
 - **Ignored parameters:** this access refuses `temperature`, `top_p`,
   `max_tokens` and similar, so the proxy drops them and logs their names. The
   length of an answer cannot be capped.

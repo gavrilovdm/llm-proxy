@@ -21,7 +21,7 @@ import { VERSION } from "../version.js";
 import { startCallRecord } from "./call-record.js";
 import type { ChatRequest } from "../openai/chat-request.js";
 import { OpenAiFailure } from "../openai/failure.js";
-import { forwardChat, forwardResponses, listOpenAiModels, type ForwardContext } from "../openai/forward.js";
+import { forwardChat, forwardResponses, forwardSearch, listOpenAiModels, type ForwardContext } from "../openai/forward.js";
 import { isOpenAiModel, type ModelEntry } from "../openai/models.js";
 import {
   MODEL_ALIASES,
@@ -167,7 +167,8 @@ async function forward(
     usage: options.usage,
   };
 
-  if (method.toUpperCase() === "POST" && isOpenAiResponsesPath(url.pathname)) {
+  const forwardNative = method.toUpperCase() === "POST" ? nativeRoute(url.pathname) : undefined;
+  if (forwardNative) {
     const native = await readJson(request).catch((error: unknown) => {
       if (error instanceof SyntaxError) return null;
       throw error;
@@ -176,7 +177,7 @@ async function forward(
       writeError(response, 400, "invalid_request_error", "The request body must be a JSON object.");
       return;
     }
-    await forwardResponses(native as Record<string, unknown>, request, response, openAi);
+    await forwardNative(native as Record<string, unknown>, request, response, openAi);
     return;
   }
 
@@ -251,8 +252,15 @@ function isOpenAiChatCompletionsPath(pathname: string): boolean {
   return pathname === "/v1/chat/completions" || pathname === "/chat/completions";
 }
 
-function isOpenAiResponsesPath(pathname: string): boolean {
-  return pathname === "/v1/responses" || pathname === "/responses";
+function nativeRoute(pathname: string): typeof forwardResponses | undefined {
+  switch (pathname.replace(/^\/v1\//, "/")) {
+    case "/responses":
+      return forwardResponses;
+    case "/alpha/search":
+      return forwardSearch;
+    default:
+      return undefined;
+  }
 }
 
 function isOpenAiModelsPath(pathname: string): boolean {
