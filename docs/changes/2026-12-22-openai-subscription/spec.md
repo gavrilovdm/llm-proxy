@@ -19,11 +19,11 @@ OpenAI documentation this spec relies on:
 3. R3: if the user did not grant the `chatgpt.tokens.use.direct` permission, the sign-in ends with an error that names this permission.
 4. R4: the session is stored in `~/.llm-proxy/openai.json` with permissions `0600`. OpenAI tokens do not get into logs, spans or responses to clients, and the `cpx_` key does not go to OpenAI.
 5. R5: the proxy refreshes the access token before it expires. Concurrent requests cause one refresh, and the new refresh token replaces the old one.
-6. R6: if OpenAI has finally rejected the refresh token, the proxy clears the tokens, keeps the `client_id` and answers 401 with the sign-in command. A temporary network failure or a `5xx` response does not clear the tokens.
+6. R6: if OpenAI has permanently rejected the refresh token, the proxy clears the tokens, keeps the `client_id` and answers 401 with the sign-in command. A temporary network failure or a `5xx` response does not clear the tokens.
 7. R7: `llm-proxy openai logout` revokes the session at OpenAI and clears the tokens. If the revocation failed, the tokens are cleared anyway, and the command says that the revocation is not confirmed.
 8. R8: signing in and out take effect on an already running proxy without a restart.
 9. R9: `llm-proxy status` shows both subscriptions: whether there is a session and when the token expires. The existing fields of `status --json` are kept.
-10. R10: the proxy starts if there is at least one session. A request to a model without a session gets 401 with the sign-in command for the needed subscription, while the other subscription keeps working. Without both sessions the proxy does not start.
+10. R10: the proxy starts if there is at least one session. A request to a model without a session gets 401 with the sign-in command for the needed subscription, while the other subscription keeps working. With neither session, the proxy does not start.
 
 ### Chat
 

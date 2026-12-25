@@ -36,7 +36,7 @@ The proxy spends only the Claude Code session. The owner already has a ChatGPT s
 - OpenAI tokens are stored no less securely than Claude tokens: only on the owner's machine, and they do not get into logs, traces or git.
 - All connected projects are allowed to use `gpt-*`, there is no separate list (the owner's decision, 2026-12-22):
 
-  > I think we can let all projects in, because to use llm-proxy you have to connect it to the project anyway, and there the instructions will have the project name added if needed and the other details
+  > I think we can let all projects in, because to use llm-proxy you have to connect it to the project anyway, and there, following the instructions, the project name will be added if needed, along with the other details
 
   (translated from Russian)
 
