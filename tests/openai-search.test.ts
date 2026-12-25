@@ -22,16 +22,15 @@ const search = {
 };
 const found = () => sse([created, search, ...textEvents(["Python 3.15.3, ", "https://www.python.org/downloads/"], 1), completed()]);
 
-it.each([
-  ["/v1/alpha/search", "gpt-6.2-sol"],
-  ["/alpha/search", "cpxsol"],
-])("R1 answers a Codex search with the text found: %s %s", async (path, model) => {
+it("R1 answers a Codex search with the text found", async () => {
   const { send, http } = await startProxy({ handler: found });
-  const response = await send(path, { ...codexSearch, model });
-  expect(response.status).toBe(200);
-  expect(await response.json()).toEqual({ output: FOUND });
-  expect(http.requests.map((request) => request.url)).toEqual([RESPONSES_URL]);
-  expect((await http.requests[0]!.json()).model).toBe("gpt-6.2-sol");
+  for (const [path, model] of [["/v1/alpha/search", "gpt-6.2-sol"], ["/alpha/search", "cpxsol"]] as const) {
+    const response = await send(path, { ...codexSearch, model });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ output: FOUND });
+  }
+  expect(http.requests.map((request) => request.url)).toEqual([RESPONSES_URL, RESPONSES_URL]);
+  for (const request of http.requests) expect((await request.json()).model).toBe("gpt-6.2-sol");
 });
 
 it("R2 sends only the commands to the hosted search", async () => {
@@ -50,26 +49,27 @@ it("R2 sends only the commands to the hosted search", async () => {
   expect(lines.join("\n")).not.toContain("latest stable python");
 });
 
-it.each([
-  [{ external_web_access: false }, { type: "web_search", external_web_access: false }],
-  [{ external_web_access: true }, { type: "web_search", external_web_access: true }],
-  [undefined, { type: "web_search" }],
-])("R3 keeps cached search cached: %j", async (settings, tool) => {
+it("R3 keeps cached search cached", async () => {
   const { send, http } = await startProxy({ handler: found });
-  await send("/v1/alpha/search", { ...codexSearch, settings });
-  expect((await http.requests[0]!.json()).tools).toEqual([tool]);
+  for (const settings of [{ external_web_access: false }, { external_web_access: true }, undefined]) {
+    await send("/v1/alpha/search", { ...codexSearch, settings });
+    expect((await http.requests.at(-1)!.json()).tools).toEqual([{ type: "web_search", ...settings }]);
+  }
 });
 
-it.each([
-  [{ commands: undefined }, "commands"],
-  [{ commands: {} }, "commands"],
-  [{ commands: ["python"] }, "commands"],
-  [{ model: "claude-opus-5" }, "model"],
-])("R4 refuses a search it cannot run: %j", async (change, param) => {
+it("R4 refuses a search it cannot run", async () => {
   const { send, http } = await startProxy({ handler: found });
-  const response = await send("/v1/alpha/search", { ...codexSearch, ...change });
-  expect(response.status).toBe(400);
-  expect((await response.json()).error.param).toBe(param);
+  const refusals = [
+    [{ commands: undefined }, "commands"],
+    [{ commands: {} }, "commands"],
+    [{ commands: ["python"] }, "commands"],
+    [{ model: "claude-opus-5" }, "model"],
+  ] as const;
+  for (const [change, param] of refusals) {
+    const response = await send("/v1/alpha/search", { ...codexSearch, ...change });
+    expect(response.status).toBe(400);
+    expect((await response.json()).error.param).toBe(param);
+  }
   expect(http.requests).toHaveLength(0);
 });
 
