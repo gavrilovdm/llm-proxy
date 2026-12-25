@@ -36,7 +36,7 @@ export function prepareSearchRequest(request: Record<string, unknown>): Prepared
       instructions: INSTRUCTIONS,
       input: [{ role: "user", content: JSON.stringify(commands) }],
       reasoning: { effort: "low" },
-      tools: [searchTool((request.settings ?? {}) as Record<string, unknown>)],
+      tools: [searchTool(request.settings ?? {})],
       tool_choice: "required",
       store: false,
       stream: true,
@@ -55,7 +55,9 @@ function hasCommand(commands: unknown): boolean {
   return Object.values(commands).some((command) => Array.isArray(command) && command.length > 0);
 }
 
-function searchTool(settings: Record<string, unknown>): Record<string, unknown> {
+function searchTool(given: unknown): Record<string, unknown> {
+  if (typeof given !== "object" || Array.isArray(given)) throw invalidRequest("settings must be an object.", "settings");
+  const settings = given as Record<string, unknown>;
   const access = WEB_ACCESS.get(settings.external_web_access);
   if (!access) throw invalidRequest("external_web_access has a value the proxy does not know.", "settings");
   const passed = TOOL_SETTINGS.filter((name) => settings[name] !== undefined && settings[name] !== null);

@@ -18,7 +18,7 @@ Spec: [spec.md](spec.md)
 2. Documentation and the version.
 3. A live run of Codex against this build on a separate port: a search, a page, a cached search.
 
-   Done on 2026-12-26 on port 8799. Codex found a release with its date and source, read a given page and ran a cached search; each search took 7 to 11 seconds. After the review fixes, direct requests with `indexed`, `cached` and `filters.allowed_domains` were accepted and answered in 7 to 8 seconds. Whether OpenAI enforced the filter was not tested.
+   Done on 2026-12-26 on port 8799. Codex found a release with its date and source, read a given page and ran a cached search; each search took 7 to 11 seconds. After the review fixes, direct requests with `indexed`, `cached` and `filters.allowed_domains` were accepted and answered in 7 to 8 seconds. Whether OpenAI enforces the filter or the indexed mode was not tested.
 
 ## Tests that prove it
 

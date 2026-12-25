@@ -81,6 +81,8 @@ it("R4 refuses a search it cannot run", async () => {
     [{ commands: ["python"] }, "commands"],
     [{ commands: { response_length: "short" } }, "commands"],
     [{ settings: { external_web_access: "unheard-of" } }, "settings"],
+    [{ settings: "cached" }, "settings"],
+    [{ settings: ["cached"] }, "settings"],
     [{ model: "claude-opus-5" }, "model"],
   ] as const;
   for (const [change, param] of refusals) {

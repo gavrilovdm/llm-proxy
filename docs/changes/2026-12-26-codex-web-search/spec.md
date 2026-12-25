@@ -1,14 +1,14 @@
 # Spec: Codex can search the web through the proxy
 
 Intent: [intent.md](intent.md)
-Status: draft
+Status: accepted
 
 ## Requirements
 
 1. R1: `POST /v1/alpha/search` and `POST /alpha/search` with a `gpt-*` model or its alias run the `commands` of the request with OpenAI's web search and answer 200 with `{"output": "<text>"}`.
 2. R2: The proxy sends one request to `/v1/responses` with only the hosted `web_search` tool, which the model must use. The conversation in `input` and the client's `id` are not sent.
 3. R3: The limits in `settings` reach the tool: `external_web_access` as a boolean or as `live`, `cached` or `indexed`, `filters`, `user_location` and `search_context_size`. A search the client limited never becomes a wider one.
-4. R4: A request without a command (`response_length` alone is none), with an unknown value of `external_web_access`, or with a model that is not `gpt-*`, gets 400 and nothing is sent to OpenAI.
+4. R4: A request without a command (`response_length` alone is none), with `settings` that is not an object, with an unknown value of `external_web_access`, or with a model that is not `gpt-*`, gets 400 and nothing is sent to OpenAI.
 5. R5: When OpenAI cut the response short, `output` says so and names the reason.
 
 ## Acceptance criteria
@@ -16,7 +16,7 @@ Status: draft
 - R1: `it("R1 answers a Codex search with the text found")` (`tests/openai-search.test.ts`): the captured request of Codex on both paths, with a model name and an alias.
 - R2: `it("R2 sends only the commands to the hosted search")` (`tests/openai-search.test.ts`): the whole body sent to OpenAI, without the text of the conversation.
 - R3: `it("R3 keeps the limits the client put on the search")` (`tests/openai-search.test.ts`): the tool for every form of access and for the other settings.
-- R4: `it("R4 refuses a search it cannot run")` (`tests/openai-search.test.ts`): no commands, empty commands, a list, only a length, an unknown access, a Claude model; no request goes out.
+- R4: `it("R4 refuses a search it cannot run")` (`tests/openai-search.test.ts`): no commands, empty commands, a list, only a length, settings that are no object, an unknown access, a Claude model; no request goes out.
 - R5: `it("R5 says when a search was cut short")` (`tests/openai-search.test.ts`): an incomplete response without text.
 
 ## Tests this change rewrites
