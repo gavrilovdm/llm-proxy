@@ -102,10 +102,10 @@ const PROMPT = `You review weekly LLM usage of a personal OpenAI-compatible prox
 Below is JSON with two periods of equal length: "current" and "previous".
 Numbers per project and model: calls, errors, tokens (input includes cache reads), cost in USD, latency p50/p95 in ms.
 
-Write a short report in English, plain markdown, at most 15 lines:
-1. Highlights — 2–3 points: what changed noticeably and why it may matter.
-2. Anomalies — growth of tokens or latency over 30%, new error kinds, projects that appeared or went silent. Skip the section if there are none.
-3. What to check — 1–3 concrete actions; reference trace ids from "slowest" when relevant.
+Write a short report in Russian, plain markdown, at most 15 lines:
+1. Главное — 2–3 пункта: what changed noticeably and why it may matter.
+2. Аномалии — growth of tokens or latency over 30%, new error kinds, projects that appeared or went silent. Skip the section if there are none.
+3. Что проверить — 1–3 concrete actions; reference trace ids from "slowest" when relevant.
 Use only the numbers given; do not invent causes you cannot see, say "possible" instead.`;
 
 async function analyze(
