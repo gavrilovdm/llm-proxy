@@ -1,62 +1,62 @@
-# Plan: Проекты за прокси могут пользоваться подпиской ChatGPT
+# Plan: Projects behind the proxy can use the ChatGPT subscription
 
 Spec: [spec.md](spec.md)
 
 ## Files
 
-Новый код OpenAI лежит отдельно от пути к Claude:
+The new OpenAI code lives apart from the path to Claude:
 
-- `src/openai/session-file.ts` — файл `openai.json`: идентификатор машины, `client_id`, аккаунт, токены; стирание токенов без потери идентификаторов
-- `src/openai/id-token.ts` — проверка ID-токена по открытым ключам OpenAI
-- `src/openai/login.ts` — вход и выход с отзывом сессии
-- `src/openai/token-provider.ts` — действующий токен: чтение файла на каждый запрос, одно обновление на всех
-- `src/openai/models.ts` — правило «модель относится к OpenAI», псевдонимы, список моделей
-- `src/openai/tools.ts` — функции в служебный namespace и обратно, `tool_choice`
-- `src/openai/chat-request.ts` — Chat Completions → Responses, отбрасывание параметров
-- `src/openai/chat-response.ts` — события Responses → Chat Completions, стрим и готовый ответ
-- `src/openai/responses-request.ts` — подготовка родного запроса `/v1/responses` и отказы 400
-- `src/openai/events.ts` — разбор потока событий и итог вызова: расход, ошибка, завершение
-- `src/openai/forward.ts` — отправка запроса, ранние и поздние ошибки, отмена при уходе клиента
+- `src/openai/session-file.ts` — the `openai.json` file: machine identifier, `client_id`, account, tokens; clearing the tokens without losing the identifiers
+- `src/openai/id-token.ts` — checking the ID token against OpenAI's public keys
+- `src/openai/login.ts` — signing in, and signing out with revocation of the session
+- `src/openai/token-provider.ts` — a valid token: reading the file at every request, one refresh for all
+- `src/openai/models.ts` — the "this model belongs to OpenAI" rule, aliases, the model list
+- `src/openai/tools.ts` — functions into the service namespace and back, `tool_choice`
+- `src/openai/chat-request.ts` — Chat Completions → Responses, dropping parameters
+- `src/openai/chat-response.ts` — Responses events → Chat Completions, the stream and the complete response
+- `src/openai/responses-request.ts` — preparing the native `/v1/responses` request and the 400 refusals
+- `src/openai/events.ts` — parsing the event stream and the outcome of a call: usage, error, completion
+- `src/openai/forward.ts` — sending the request, early and late errors, aborting when the client leaves
 
-Меняется существующее:
+Existing files that change:
 
-- `src/proxy/server.ts` — выбор подписки по модели, маршрут `/v1/responses`, общий список моделей
-- `src/proxy/call-record.ts` — новый файл: журнал, строка `usage` и спан одного вызова, вынесены из `server.ts` для обеих подписок
-- `src/proxy/telemetry.ts` — имя провайдера приходит параметром
-- `src/auth/loopback.ts` — путь и имя хоста настраиваются, вызывающий получает и остальные параметры ответа
-- `src/startup.ts` — новый файл: какие сессии есть и можно ли запускаться
-- `src/status.ts` — новый файл: отчёт `status`, вынесен из `cli.ts`
-- `src/cli.ts` — `openai login`, `openai logout`, запуск с одной подпиской
-- `src/ports.ts` — типы второй подписки
-- `src/dashboard/page.ts` — ссылка «Manage usage»
-- `scripts/up.sh` — импорт сессии Claude Code, только если нет ни одной сессии
-- `README.md`, `AGENT_SETUP.md`, `AGENTS.md` — вход, модели, подключение, ограничения, структура
-- `package.json`, `package-lock.json` — версия 0.6.0
+- `src/proxy/server.ts` — choosing the subscription by the model, the `/v1/responses` route, the combined model list
+- `src/proxy/call-record.ts` — a new file: the journal, the `usage` line and the span of one call, moved out of `server.ts` for both subscriptions
+- `src/proxy/telemetry.ts` — the provider name comes as a parameter
+- `src/auth/loopback.ts` — the path and the host name are configurable, the caller also gets the other parameters of the response
+- `src/startup.ts` — a new file: which sessions there are and whether the proxy can start
+- `src/status.ts` — a new file: the `status` report, moved out of `cli.ts`
+- `src/cli.ts` — `openai login`, `openai logout`, starting with one subscription
+- `src/ports.ts` — types of the second subscription
+- `src/dashboard/page.ts` — the "Manage usage" link
+- `scripts/up.sh` — importing the Claude Code session only if there is no session at all
+- `README.md`, `AGENT_SETUP.md`, `AGENTS.md` — sign-in, models, connecting, limitations, structure
+- `package.json`, `package-lock.json` — version 0.6.0
 
-Тесты:
+Tests:
 
-- `tests/support/openai.ts` — заглушка OpenAI: ключи, токены, поток событий
+- `tests/support/openai.ts` — the OpenAI stub: keys, tokens, the event stream
 - `tests/openai-login.test.ts`, `tests/openai-session.test.ts`, `tests/openai-chat.test.ts`, `tests/openai-responses.test.ts`, `tests/openai-proxy.test.ts`, `tests/status.test.ts`, `tests/docs.test.ts`
-- `tests/dashboard.test.ts` — новый тест ссылки
+- `tests/dashboard.test.ts` — a new test of the link
 
-Артефакты:
+Artifacts:
 
-- `docs/changes/2026-12-22-openai-subscription/plan.md` — этот план
+- `docs/changes/2026-12-22-openai-subscription/plan.md` — this plan
 
 ## Order of work
 
-Каждый шаг начинается с тестов, которые сначала падают, и заканчивается зелёными `npm test` и `npm run typecheck`.
+Each step starts with tests that fail at first and ends with green `npm test` and `npm run typecheck`.
 
-1. Вход, хранение, обновление и выход: R1–R8 на заглушке. Команды `openai login` и `openai logout` уже работают.
-2. Владелец один раз выполняет `openai login`. Прокси на порту 8787 при этом не трогаем.
-3. Живая проверка неизвестных из spec короткими запросами: список моделей, функция в namespace, принудительный `tool_choice`, `json_schema`, веб-поиск. Формы ответов становятся данными заглушки. Если принудительный `tool_choice` не работает, останавливаюсь и иду к владельцу.
-4. Чат: запрос, ответ, стриминг, инструменты, JSON, веб-поиск.
+1. Sign-in, storage, refresh and sign-out: R1–R8 on the stub. The `openai login` and `openai logout` commands already work.
+2. The owner runs `openai login` once. We do not touch the proxy on port 8787 meanwhile.
+3. A live check of the unknowns from the spec with short requests: the model list, a function in a namespace, a forced `tool_choice`, `json_schema`, web search. The shapes of the responses become the stub's data. If a forced `tool_choice` does not work, I stop and go to the owner.
+4. Chat: the request, the response, streaming, tools, JSON, web search.
 5. `/v1/responses`.
-6. Маршрутизация в сервере, ошибки, отмена, список моделей, учёт расхода.
-7. Запуск с одной подпиской, `status`, `up.sh`, дашборд.
-8. Документация и версия.
-9. Живая проверка всего списка из spec на отдельном порту, проверка субагентом `verifier`, PR.
-10. После мержа: обновить службу на Маке командой `update` и проверить, что запрос к Claude и запрос к `cpxsol` отвечают. Перезапуск ненадолго прервёт все проекты, поэтому момент выбирает владелец.
+6. Routing in the server, errors, aborting, the model list, usage accounting.
+7. Starting with one subscription, `status`, `up.sh`, the dashboard.
+8. Documentation and the version.
+9. A live check of the whole list from the spec on a separate port, a check by the `verifier` subagent, the PR.
+10. After the merge: update the service on the Mac with the `update` command and check that a request to Claude and a request to `cpxsol` answer. The restart will briefly interrupt all projects, so the owner chooses the moment.
 
 ## Tests that prove it
 
@@ -68,30 +68,30 @@ Spec: [spec.md](spec.md)
 - `tests/openai-responses.test.ts` → R18, R19
 - `tests/dashboard.test.ts` → R25
 - `tests/docs.test.ts` → R26
-- `tests/consumer-contracts.test.ts`, `tests/proxy.test.ts`, `tests/telemetry.test.ts` без правок → путь к Claude прежний
-- живая проверка из spec → то, что заглушка доказать не может
+- `tests/consumer-contracts.test.ts`, `tests/proxy.test.ts`, `tests/telemetry.test.ts` without edits → the path to Claude is the same
+- the live check from the spec → what the stub cannot prove
 
 ## Riskiest step
 
-Шаг 6. Сейчас сервер сначала берёт токен Claude, а потом читает тело запроса. Чтобы выбрать подписку по модели, порядок меняется, и ошибка здесь сломает все пять проектов. Заметим по контрактным тестам: они должны пройти без единой правки. Учёт расхода выносится в отдельный файл до добавления OpenAI, отдельным коммитом с зелёными тестами.
+Step 6. Now the server first takes the Claude token and then reads the request body. To choose the subscription by the model, the order changes, and a mistake here will break all five projects. We will notice it by the contract tests: they must pass without a single edit. Usage accounting is moved to a separate file before OpenAI is added, in a separate commit with green tests.
 
-Второй риск — шаг 3: документация не описывает принудительный вызов функции в namespace. Поэтому он стоит до кода инструментов.
+The second risk is step 3: the documentation does not describe a forced call of a function in a namespace. That is why it comes before the tools code.
 
 ## Rejected options
 
-- Внутренний адрес Codex `chatgpt.com/backend-api` — документация OpenAI прямо просит его не использовать
-- Импорт `~/.codex/auth.json` — это сессия другого приложения, и общий refresh-токен разлогинивал бы одну из сторон
-- Пакет `openai` как зависимость — нужны только один POST и разбор событий, которые прокси и так умеет делать
-- Библиотека для JWT — алгоритм один, RS256, его проверяет `node:crypto`
-- Общий интерфейс провайдера для Claude и OpenAI — форматы запросов, ошибок и событий разные, общими остаются только учёт расхода и проверка ключа
-- Расширить `RefreshingTokenProvider` — он держит сессию в памяти и делит её с Keychain, а здесь файл должен читаться на каждый запрос
+- The internal Codex address `chatgpt.com/backend-api` — OpenAI's documentation directly asks not to use it
+- Importing `~/.codex/auth.json` — it is another application's session, and a shared refresh token would sign one of the sides out
+- The `openai` package as a dependency — only one POST and event parsing are needed, which the proxy can already do
+- A JWT library — there is one algorithm, RS256, and `node:crypto` checks it
+- A common provider interface for Claude and OpenAI — the formats of requests, errors and events differ, only usage accounting and the key check stay common
+- Extending `RefreshingTokenProvider` — it keeps the session in memory and shares it with the Keychain, while here the file must be read at every request
 
 ## Departures
 
-- `src/openai/endpoints.ts`, `src/openai/oauth.ts` — адреса OpenAI и запрос токенов вынесены отдельно: ими пользуются и вход, и обновление, и выход
-- `src/openai/failure.ts` — единый вид ошибки OpenAI: статус, код, текст; нужен чату, `/v1/responses` и потоку
-- `src/openai/stream.ts` — отправка запроса и ожидание первого содержательного события, вынесены из `forward.ts`
-- `src/openai/native-response.ts` — обратный перевод `/v1/responses`: имена функций, сборка готового объекта
-- `tests/support/openai-proxy.ts` — запуск прокси с заглушкой для трёх тестовых файлов
-- `src/ports.ts` не изменился: вторая подписка использует существующий `TokenProvider`
-- Принудительный `tool_choice` по имени в namespace OpenAI не находит (живая проверка). Поведение для клиента сохранено без похода к владельцу: прокси отправляет только названную функцию и `tool_choice: required`, вживую работает на `gpt-6-luna`, `gpt-6.2-sol` и `gpt-6.3-astra`
+- `src/openai/endpoints.ts`, `src/openai/oauth.ts` — OpenAI's addresses and the token request are moved out separately: sign-in, refresh and sign-out all use them
+- `src/openai/failure.ts` — one shape of an OpenAI error: status, code, text; needed by chat, `/v1/responses` and the stream
+- `src/openai/stream.ts` — sending the request and waiting for the first event with content, moved out of `forward.ts`
+- `src/openai/native-response.ts` — the reverse translation of `/v1/responses`: function names, assembling the complete object
+- `tests/support/openai-proxy.ts` — starting the proxy with the stub for three test files
+- `src/ports.ts` did not change: the second subscription uses the existing `TokenProvider`
+- OpenAI does not find a forced `tool_choice` by name in a namespace (live check). The behaviour for the client is kept without going to the owner: the proxy sends only the named function and `tool_choice: required`, which works live on `gpt-6-luna`, `gpt-6.2-sol` and `gpt-6.3-astra`
