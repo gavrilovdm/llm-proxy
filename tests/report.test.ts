@@ -43,7 +43,7 @@ function fakeFetch(pages: unknown[][], llm: () => Response): { fetchImpl: typeof
 }
 
 const analysis = (finish_reason = "stop") => () =>
-  Response.json({ choices: [{ message: { content: "## Главное\n- ok" }, finish_reason }] });
+  Response.json({ choices: [{ message: { content: "## Highlights\n- ok" }, finish_reason }] });
 
 describe("aggregate", () => {
   it("counts only proxy spans, per project, with errors and percentiles", () => {
@@ -89,7 +89,7 @@ describe("buildReport", () => {
 
     expect(urls).toHaveLength(2);
     expect(urls[0]!.searchParams.get("fields")).not.toContain("io");
-    expect(md).toContain("## Главное");
+    expect(md).toContain("## Highlights");
     expect(md).toContain("| site / cpxhaiku | 1 |");
     expect(llmBodies[0]).not.toContain("secret");
     expect(llmBodies[0]).not.toContain('"system"');
@@ -109,7 +109,7 @@ describe("buildReport", () => {
 
     const md = await buildReport({ source: SOURCE, days: 7, now: NOW, llm: LLM, fetchImpl });
 
-    expect(md).toContain("## Главное");
+    expect(md).toContain("## Highlights");
     expect(md).toContain("Analysis cut off");
   });
 
