@@ -10,6 +10,7 @@ import { invalidRequest, OpenAiFailure } from "./failure.js";
 import { resolveOpenAiModel, toModelEntries, type ModelEntry } from "./models.js";
 import { NativeResponse } from "./native-response.js";
 import { prepareResponsesRequest, type PreparedRequest } from "./responses-request.js";
+import { prepareSearchRequest } from "./search-request.js";
 import { openAiAccessToken, openResponseStream, type OpenAiUpstream } from "./stream.js";
 
 const MODEL_LIST_TIMEOUT_MS = 5_000;
@@ -69,6 +70,26 @@ export async function forwardResponses(
       messages: native.input,
       prepare: () => prepareResponsesRequest(native),
       reply: nativeReply,
+    },
+    request,
+    response,
+    context,
+  );
+}
+
+export async function forwardSearch(
+  search: Record<string, unknown>,
+  request: IncomingMessage,
+  response: ServerResponse,
+  context: ForwardContext,
+): Promise<void> {
+  await forwardCall(
+    {
+      model: typeof search.model === "string" ? search.model : "unknown",
+      stream: false,
+      messages: search.commands,
+      prepare: () => prepareSearchRequest(search),
+      reply: () => nativeReply((native) => ({ output: native.text })),
     },
     request,
     response,
@@ -173,7 +194,7 @@ function chatReply(chat: ChatRequest): Reply {
   };
 }
 
-function nativeReply(): Reply {
+function nativeReply(toBody: (native: NativeResponse) => unknown = (native) => native.final): Reply {
   const native = new NativeResponse();
   return {
     get text() {
@@ -184,7 +205,7 @@ function nativeReply(): Reply {
     },
     frames: (event) => [`event: ${event.type}\ndata: ${JSON.stringify(native.accept(event))}\n\n`],
     closing: "",
-    body: () => native.final,
+    body: () => toBody(native),
     errorFrame: (failure) =>
       `event: error\ndata: ${JSON.stringify({ param: null, ...failure.body, type: "error", error: failure.body })}\n\n`,
   };
