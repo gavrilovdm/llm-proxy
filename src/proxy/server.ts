@@ -39,6 +39,7 @@ import {
   toTokenUsage,
   writeOpenAiStream,
   type AnthropicMessageResponse,
+  type StreamError,
   type OpenAiChatCompletionRequest,
   type TokenUsage,
 } from "./openai-adapter.js";
@@ -322,6 +323,35 @@ interface ClaudeRouting {
   observe: (failure: Failure) => void;
   fallback?: Fallback;
   profile?: string;
+  effort?: string;
+}
+
+const CLAUDE_EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
+
+const STREAM_ERROR_STATUS: Readonly<Record<string, number>> = {
+  invalid_request_error: 400,
+  authentication_error: 401,
+  permission_error: 403,
+  not_found_error: 404,
+  request_too_large: 413,
+  rate_limit_error: 429,
+  api_error: 500,
+  overloaded_error: 529,
+};
+
+function claudeEffort(requested: unknown, candidate: string | undefined): string | undefined {
+  return typeof requested === "string" && CLAUDE_EFFORTS.has(requested) ? requested : candidate;
+}
+
+function withEffort(anthropicRequest: unknown, effort: string | undefined): unknown {
+  if (!effort) return anthropicRequest;
+  const body = anthropicRequest as Record<string, unknown>;
+  return { ...body, output_config: { ...(body.output_config as object | undefined), effort } };
+}
+
+function streamFailure(error: StreamError): Failure & { status: number } {
+  const status = STREAM_ERROR_STATUS[error.type] ?? 500;
+  return { status, retryAfter: null, usageLimit: status === 429 && /usage[ _]limit/i.test(error.message) };
 }
 
 function observeClaude(router: Router): ClaudeRouting {
@@ -364,16 +394,22 @@ async function forwardOpenAiChatCompletion(
 
   let usage: TokenUsage;
   let answer = "";
+  const send = (body: unknown) =>
+    http.send(
+      new Request(new URL("/v1/messages", options.upstream), {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+      }),
+    );
   try {
     let upstreamResponse: Response;
     try {
-      upstreamResponse = await http.send(
-        new Request(new URL("/v1/messages", options.upstream), {
-          method: "POST",
-          headers,
-          body: JSON.stringify(anthropicRequest),
-        }),
-      );
+      upstreamResponse = await send(withEffort(anthropicRequest, routing.effort));
+      if (routing.effort && upstreamResponse.status === 400 && /effort|output_config/.test(await upstreamResponse.clone().text().catch(() => ""))) {
+        options.logger.info(`route effort-dropped model=${openAiRequest.model}`);
+        upstreamResponse = await send(anthropicRequest);
+      }
     } catch (error) {
       if (routing.fallback?.takeOver({ status: null }, async () => writeError(response, 502, "api_error", "Upstream request failed."))) {
         record.fail(error);
@@ -392,7 +428,27 @@ async function forwardOpenAiChatCompletion(
     }
 
     if (openAiRequest.stream) {
-      ({ usage, text: answer } = await writeOpenAiStream(response, upstreamResponse, openAiRequest.model));
+      const fallback = routing.fallback;
+      let streamed: Awaited<ReturnType<typeof writeOpenAiStream>>;
+      try {
+        streamed = await writeOpenAiStream(response, upstreamResponse, openAiRequest.model, fallback !== undefined);
+      } catch (error) {
+        if (fallback && !response.headersSent && fallback.takeOver({ status: null }, async () => writeError(response, 502, "api_error", "Upstream request failed."))) {
+          record.fail(error);
+          return;
+        }
+        throw error;
+      }
+      const streamError = streamed.error;
+      if (streamError) {
+        const failure = streamFailure(streamError);
+        record.fail(new Error(`Upstream stream failed: ${streamError.type}`), failure.status);
+        routing.observe(failure);
+        const write = async () => writeError(response, failure.status, streamError.type, streamError.message);
+        if (!fallback?.takeOver(failure, write)) await write();
+        return;
+      }
+      ({ usage, text: answer } = streamed);
     } else {
       const anthropic = (await upstreamResponse.json()) as AnthropicMessageResponse;
       const completion = toOpenAiChatCompletion(anthropic, openAiRequest.model);
@@ -490,7 +546,8 @@ async function sendCandidate(
     await forwardChat(body, request, response, { ...openAi, fallback, profile });
     return;
   }
-  const routing: ClaudeRouting = { ...observeClaude(router), fallback, profile };
+  const effort = claudeEffort(chat.reasoning_effort, candidate.effort);
+  const routing: ClaudeRouting = { ...observeClaude(router), fallback, profile, ...(effort ? { effort } : {}) };
   let accessToken: string;
   try {
     accessToken = await options.tokens.getAccessToken();

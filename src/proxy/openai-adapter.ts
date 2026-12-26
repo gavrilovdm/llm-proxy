@@ -59,6 +59,7 @@ export interface OpenAiChatCompletionRequest {
   tool_choice?: OpenAiToolChoice;
   parallel_tool_calls?: boolean;
   response_format?: OpenAiResponseFormat;
+  reasoning_effort?: string | null;
 }
 
 type AnthropicToolChoice =
@@ -327,27 +328,47 @@ function toOpenAiUsage(usage: AnthropicUsage | undefined): {
   };
 }
 
+export interface StreamError {
+  type: string;
+  message: string;
+}
+
+type SseSink = Pick<ServerResponse, "write">;
+
 /** Translates the stream; returns the tokens it spent and the text it sent, known only once it ends. */
 export async function writeOpenAiStream(
   response: ServerResponse,
   upstream: Response,
   model: string,
-): Promise<{ usage: TokenUsage; text: string }> {
-  response.writeHead(200, {
-    "content-type": "text/event-stream",
-    "cache-control": "no-cache",
-    connection: "keep-alive",
-  });
-  response.flushHeaders();
-
+  holdUntilContent = false,
+): Promise<{ usage: TokenUsage; text: string; error?: StreamError }> {
   const id = `chatcmpl-${Date.now().toString(36)}`;
+  let started = false;
+  const start = (): void => {
+    if (started) return;
+    started = true;
+    response.writeHead(200, {
+      "content-type": "text/event-stream",
+      "cache-control": "no-cache",
+      connection: "keep-alive",
+    });
+    response.flushHeaders();
+    writeOpenAiSse(response, id, model, { role: "assistant" }, null);
+  };
+  const sink: SseSink = {
+    write: ((chunk: string) => {
+      start();
+      return response.write(chunk);
+    }) as SseSink["write"],
+  };
+  if (!holdUntilContent) start();
+
   const toolIndexes = new Map<number, number>();
   const structuredBlocks = new Set<number>();
   let nextToolIndex = 0;
   let finishReason: string | null = null;
   let usage: AnthropicUsage = {};
   let text = "";
-  writeOpenAiSse(response, id, model, { role: "assistant" }, null);
 
   const decoder = new TextDecoder();
   let buffer = "";
@@ -362,6 +383,13 @@ export async function writeOpenAiStream(
       const data = parseSseData(event);
       if (!data || data === "[DONE]") continue;
       const parsed = JSON.parse(data) as AnthropicStreamEvent;
+      if (!started && parsed.type === "error") {
+        return {
+          usage: toTokenUsage(usage),
+          text: "",
+          error: { type: parsed.error?.type ?? "api_error", message: parsed.error?.message ?? "The upstream stream failed." },
+        };
+      }
       // message_start carries the input side; message_delta the running output total.
       if (parsed.type === "message_start") usage = { ...usage, ...parsed.message?.usage };
       if (parsed.type === "message_delta") usage = { ...usage, ...parsed.usage };
@@ -371,7 +399,7 @@ export async function writeOpenAiStream(
       if (parsed.type === "content_block_delta" && "partial_json" in parsed.delta && parsed.delta.partial_json) {
         text += parsed.delta.partial_json;
       }
-      handleAnthropicStreamEvent(response, parsed, {
+      handleAnthropicStreamEvent(sink, parsed, {
         id,
         model,
         toolIndexes,
@@ -384,6 +412,7 @@ export async function writeOpenAiStream(
       });
     }
   }
+  start();
   response.write("data: [DONE]\n\n");
   response.end();
   return { usage: toTokenUsage(usage), text };
@@ -410,10 +439,11 @@ type AnthropicStreamEvent =
       delta?: { stop_reason?: string | null };
       usage?: AnthropicUsage;
     }
-  | { type: "message_stop" };
+  | { type: "message_stop" }
+  | { type: "error"; error?: { type?: string; message?: string } };
 
 function handleAnthropicStreamEvent(
-  response: ServerResponse,
+  response: SseSink,
   event: AnthropicStreamEvent,
   state: {
     id: string;
@@ -840,7 +870,7 @@ function parseSseData(event: string): string {
 }
 
 function writeOpenAiSse(
-  response: ServerResponse,
+  response: SseSink,
   id: string,
   model: string,
   delta: Record<string, unknown>,

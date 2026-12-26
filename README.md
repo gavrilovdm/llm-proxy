@@ -145,8 +145,9 @@ From version 0.8.0 a client can ask for a task profile instead of a model:
 
 The proxy sends the request to the first candidate of the profile whose
 subscription is not in a cooldown. When that candidate fails before the answer
-starts (a limit, a lost sign-in, a 5xx or a network error), the same request
-goes to the next one. A 400 goes straight back. Once the answer has started,
+starts (a limit, a lost sign-in, a 5xx or a network error, also an error event
+of a Claude stream before its first content), the same request goes to the next
+one. A 400 goes straight back. Once the answer has started,
 the model never changes. A limit puts the subscription in a cooldown until its
 `Retry-After`, or for 60 minutes after a usage limit; a lost sign-in for 5
 minutes. Explicit models and the `cpx*` aliases work as before and are sent
@@ -161,7 +162,10 @@ even during a cooldown.
 | `simple` | `claude-haiku-5-5`, `gpt-6-luna` | `claude-sonnet-5-6` medium, `gpt-6.2-sol` medium |
 | `classify` | `claude-haiku-5-5`, `gpt-6-luna` | none |
 
-The effort reaches GPT models as `reasoning_effort` unless the client set one.
+The effort reaches GPT models as `reasoning_effort` and Claude models as
+`output_config.effort`; a `reasoning_effort` the client set takes its place. If
+the Claude session refuses the effort field, the request is sent again without
+it, and the log says `route effort-dropped model=…`.
 
 `~/.llm-proxy/router.json` replaces a profile or adds one; restart the proxy
 after editing it:
