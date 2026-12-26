@@ -101,7 +101,7 @@ export class Router {
     const classify = this.profile(CLASSIFY_PROFILE);
     const candidate = classify?.candidates.find((entry) => {
       const provider = providerOf(entry.model);
-      return this.allows(project, provider) && !this.cooldowns.cooling(provider);
+      return this.allows(project, provider) && !this.cooldowns.cooling(provider, entry.model);
     });
     if (!candidate) return null;
     return rate(text, candidate.model, ask, () => this.wait(CLASSIFIER_TIMEOUT_MS));

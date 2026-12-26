@@ -5,7 +5,7 @@ Spec: [spec.md](spec.md)
 ## Files
 
 - `src/router/profiles.ts` — shipped profiles, `router.json`, the classifier mode, the provider list of a project (R8, R12, R16)
-- `src/router/cooldowns.ts` — the cooldown of each subscription on an injected clock, none for a refused model (R5, R14)
+- `src/router/cooldowns.ts` — the cooldown of each subscription and of each model on an injected clock, none for a refused model (R5, R14)
 - `src/router/router.ts` — profile lookup, tiers, the choice of a candidate, the providers a project allows, the route log line (R1, R10, R11, R12, R15, R16)
 - `src/router/classifier.ts` — the rating request, its parsing and the tier (R10, R11)
 - `src/router/routes.ts` — `/v1/route` and `/v1/route/report` (R13, R14, R16)
@@ -50,4 +50,4 @@ The fallback hook in `forwardCall` and `forwardOpenAiChatCompletion`: every cons
 
 ## Departures
 
-- none
+- Cooldowns are kept per model for a 429, as the spec's amendment of 2026-12-27 records; the rest of the plan is unchanged.

@@ -148,9 +148,10 @@ subscription is not in a cooldown. When that candidate fails before the answer
 starts (a limit, a lost sign-in, a 5xx or a network error, also an error event
 of a Claude stream before its first content), the same request goes to the next
 one. A 400 goes straight back. Once the answer has started,
-the model never changes. A limit puts the subscription in a cooldown until its
-`Retry-After`, or for 60 minutes after a usage limit; a lost sign-in for 5
-minutes. A 403 or a Fable "usage credits" 429 only moves the request on.
+the model never changes. A limit puts the model that hit it in a cooldown until
+its `Retry-After`, or for 60 minutes after a usage limit (the ChatGPT plan limits
+each model on its own); a Claude account limit and a lost sign-in (5 minutes)
+take the whole subscription out. A 403 or a Fable "usage credits" 429 only moves the request on.
 Explicit models and the `cpx*` aliases work as before and are sent
 even during a cooldown.
 
@@ -205,6 +206,9 @@ subscription:
 curl -s http://127.0.0.1:8787/v1/route/report -H "Authorization: Bearer <cpx_key>" \
   -d '{"provider":"anthropic","outcome":"usage-limit","reset_at":"2026-12-26T18:30:00Z"}'
 ```
+
+With `"model": "<name>"` the report cools only that model; without it, the
+whole subscription.
 
 A project can be kept on some providers: `"projects": {"job-agent":
 {"providers": ["openai"]}}` in `router.json`. Its `auto` requests, its routes

@@ -372,7 +372,7 @@ function observeClaude(router: Router): ClaudeRouting {
   return { observe: (failure) => router.cooldowns.observe("anthropic", failure) };
 }
 
-async function claudeFailure(upstreamResponse: Response): Promise<Failure> {
+async function claudeFailure(upstreamResponse: Response, model?: string): Promise<Failure> {
   const text = await upstreamResponse.clone().text().catch(() => "");
   const rejected = upstreamResponse.headers.get("anthropic-ratelimit-unified-status") === "rejected";
   return {
@@ -380,6 +380,8 @@ async function claudeFailure(upstreamResponse: Response): Promise<Failure> {
     retryAfter: upstreamResponse.headers.get("retry-after"),
     usageLimit: rejected || /usage[ _]limit/i.test(text),
     modelRefused: upstreamResponse.status === 429 && !rejected && USAGE_CREDITS.test(text),
+    model,
+    accountLimit: rejected,
   };
 }
 
@@ -435,7 +437,7 @@ async function forwardOpenAiChatCompletion(
 
     if (!upstreamResponse.ok || !upstreamResponse.body) {
       record.fail(new Error(`Upstream answered ${upstreamResponse.status}`), upstreamResponse.status);
-      const failure = await claudeFailure(upstreamResponse);
+      const failure = await claudeFailure(upstreamResponse, MODEL_ALIASES[openAiRequest.model] ?? openAiRequest.model);
       routing.observe(failure);
       if (routing.fallback?.takeOver(failure, () => pipeUpstream(response, upstreamResponse))) return;
       await pipeUpstream(response, upstreamResponse);
@@ -456,7 +458,7 @@ async function forwardOpenAiChatCompletion(
       }
       const streamError = streamed.error;
       if (streamError) {
-        const failure = streamFailure(streamError);
+        const failure = { ...streamFailure(streamError), model: MODEL_ALIASES[openAiRequest.model] ?? openAiRequest.model };
         record.fail(new Error(`Upstream stream failed: ${streamError.type}`), failure.status);
         routing.observe(failure);
         const write = async () => writeError(response, failure.status, streamError.type, streamError.message);
@@ -514,15 +516,15 @@ async function forwardAuto(
   }
   const tier = await router.tier(profileName, profile, lastUserText(chat.messages ?? chat.input), askFor(request, options, http, openAi, router), project);
   const skipped: string[] = [];
-  const cooling: Provider[] = [];
+  const cooling: number[] = [];
   const last: { write: (() => Promise<void>) | null } = { write: null };
 
   for (const candidate of router.list(profile, tier)) {
     const { provider } = router.choose(candidate);
     if (!router.allows(project, provider)) continue;
-    if (router.cooldowns.cooling(provider)) {
+    if (router.cooldowns.cooling(provider, candidate.model)) {
       skipped.push(candidate.model);
-      cooling.push(provider);
+      cooling.push(router.cooldowns.remainingMs(provider, candidate.model));
       continue;
     }
     let tookOver = false;
@@ -552,7 +554,7 @@ async function forwardAuto(
     writeOpenAiError(response, 503, "api_error", `No candidate of ${profileName} is allowed for project ${project}.`);
     return;
   }
-  const seconds = Math.max(1, Math.ceil(Math.min(...cooling.map((p) => router.cooldowns.remainingMs(p))) / 1000));
+  const seconds = Math.max(1, Math.ceil(Math.min(...cooling) / 1000));
   writeOpenAiError(response, 503, "api_error", `Every candidate of ${profileName} is in a cooldown.`, String(seconds));
 }
 
@@ -606,7 +608,7 @@ function askFor(request: IncomingMessage, options: ProxyServerOptions, http: Htt
       try {
         for await (const event of await openResponseStream(prepareChatRequest(chat).body, openAi, signal)) translator.accept(event);
       } catch (error) {
-        if (error instanceof OpenAiFailure) openAi.observe?.({ status: error.status, retryAfter: error.retryAfter, usageLimit: isUsageLimit(error) });
+        if (error instanceof OpenAiFailure) openAi.observe?.({ status: error.status, retryAfter: error.retryAfter, usageLimit: isUsageLimit(error), model });
         throw error;
       }
       return completionText(translator.completion());
@@ -623,7 +625,7 @@ function askFor(request: IncomingMessage, options: ProxyServerOptions, http: Htt
       }),
     );
     if (!upstreamResponse.ok) {
-      if (upstreamResponse.status === 429 || upstreamResponse.status === 401) router.cooldowns.observe("anthropic", await claudeFailure(upstreamResponse));
+      if (upstreamResponse.status === 429 || upstreamResponse.status === 401) router.cooldowns.observe("anthropic", await claudeFailure(upstreamResponse, model));
       options.logger.info(`route classifier model=${model} status=${upstreamResponse.status}`);
       throw new Error(`classifier answered ${upstreamResponse.status}`);
     }

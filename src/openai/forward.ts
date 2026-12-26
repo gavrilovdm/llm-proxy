@@ -157,7 +157,12 @@ async function forwardCall(
     const failure = error instanceof OpenAiFailure ? error : null;
     record.fail(failure ? withoutUpstreamText(failure) : error, failure?.status);
     if (controller.signal.aborted) return;
-    const seen: Failure = { status: failure?.status ?? null, retryAfter: failure?.retryAfter ?? null, usageLimit: isUsageLimit(failure) };
+    const seen: Failure = {
+      status: failure?.status ?? null,
+      retryAfter: failure?.retryAfter ?? null,
+      usageLimit: isUsageLimit(failure),
+      model: resolveOpenAiModel(call.model),
+    };
     context.observe?.(seen);
     if (!failure) context.logger.error(error instanceof Error ? error.message : String(error));
     const written = failure ?? new OpenAiFailure(502, { message: "The request to OpenAI failed." });

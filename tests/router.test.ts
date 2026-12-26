@@ -252,6 +252,53 @@ describe("auto requests", () => {
     expect((await signedOut.send("/v1/route", { profile: "duo" }).then((r) => r.json())).provider).toBe("openai");
   });
 
+  it("R5 a 429 cools the model that answered it", async () => {
+    const clock = fakeClock();
+    const gpt = config({
+      big: { candidates: [{ model: "gpt-6.2-sol" }, { model: "gpt-6-luna" }] },
+      small: { candidates: [{ model: "gpt-6-luna" }, { model: "claude-haiku-5-5" }] },
+      claude: { candidates: [{ model: "claude-opus-5-6" }, { model: "claude-sonnet-5-6" }, { model: "gpt-6-luna" }] },
+    });
+    let rejected = false;
+    const proxy = await startProxy({
+      router: { config: gpt, clock },
+      handler: async (request) => {
+        const body = await sentBody(request);
+        if (request.url === ANTHROPIC_MESSAGES) {
+          if (body.model !== "claude-opus-5-6") return claudeMessage("claude");
+          return new Response(JSON.stringify({ type: "error", error: { type: "rate_limit_error", message: "limit" } }), {
+            status: 429,
+            headers: rejected ? { "anthropic-ratelimit-unified-status": "rejected" } : {},
+          });
+        }
+        if (body.model === "gpt-6.2-sol") {
+          return jsonResponse({ error: { code: "subscription_sharing_usage_limit_exceeded", message: "Usage limit reached." } }, 429);
+        }
+        return openAiText("luna");
+      },
+    });
+    const models = async () => Promise.all(proxy.http.requests.splice(0).map(async (request) => (await sentBody(request)).model));
+
+    expect((await (await proxy.chat(ask("big"))).json()).choices[0].message.content).toBe("luna");
+    expect(await models()).toEqual(["gpt-6.2-sol", "gpt-6-luna"]);
+    await proxy.chat(ask("big"));
+    expect(await models()).toEqual(["gpt-6-luna"]);
+    await proxy.chat(ask("small"));
+    expect(await models()).toEqual(["gpt-6-luna"]);
+    clock.advance(61 * 60_000);
+    await proxy.chat(ask("big"));
+    expect(await models()).toEqual(["gpt-6.2-sol", "gpt-6-luna"]);
+
+    await proxy.chat(ask("claude"));
+    expect(await models()).toEqual(["claude-opus-5-6", "claude-sonnet-5-6"]);
+    clock.advance(2 * 60_000);
+    rejected = true;
+    await proxy.chat(ask("claude"));
+    expect(await models()).toEqual(["claude-opus-5-6", "gpt-6-luna"]);
+    await proxy.chat(ask("claude"));
+    expect(await models()).toEqual(["gpt-6-luna"]);
+  });
+
   it("R5 a refused model or permission does not cool the subscription", async () => {
     const refusals = [
       () => jsonResponse({ type: "error", error: { type: "rate_limit_error", message: "Usage credits are required" } }, 429),

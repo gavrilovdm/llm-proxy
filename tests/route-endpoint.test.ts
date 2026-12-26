@@ -11,6 +11,7 @@ const profiles = {
     candidates: [{ model: "claude-opus-5-6", effort: "medium" }, { model: "gpt-6.3-astra", effort: "medium" }],
     high: [{ model: "claude-opus-5-6", effort: "high" }, { model: "gpt-6.3-astra", effort: "high" }],
   },
+  sonnet: { candidates: [{ model: "claude-sonnet-5-6" }] },
 };
 
 describe("/v1/route", () => {
@@ -84,7 +85,13 @@ describe("/v1/route", () => {
     clock.advance(46_000);
     expect(await model()).toBe("claude-opus-5-6");
 
-    for (const bad of [{}, { provider: "deepseek", outcome: "usage-limit" }, { provider: "openai", outcome: "tired" }, { provider: "openai", outcome: "usage-limit", reset_at: "soon" }, { provider: "openai", outcome: "usage-limit", reset_at: "1" }]) {
+    expect((await report({ provider: "anthropic", outcome: "usage-limit", model: "claude-opus-5-6" })).status).toBe(204);
+    expect(await model()).toBe("gpt-6.3-astra");
+    expect((await (await proxy.send("/v1/route", { profile: "sonnet" })).json()).model).toBe("claude-sonnet-5-6");
+    clock.advance(61 * 60_000);
+    expect(await model()).toBe("claude-opus-5-6");
+
+    for (const bad of [{ provider: "openai", outcome: "usage-limit", model: "" }, { provider: "openai", outcome: "usage-limit", model: 5 }, {}, { provider: "deepseek", outcome: "usage-limit" }, { provider: "openai", outcome: "tired" }, { provider: "openai", outcome: "usage-limit", reset_at: "soon" }, { provider: "openai", outcome: "usage-limit", reset_at: "1" }]) {
       expect((await report(bad)).status).toBe(400);
     }
   });

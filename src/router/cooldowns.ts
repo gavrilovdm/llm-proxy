@@ -11,10 +11,12 @@ export interface Failure {
   retryAfter?: string | null;
   usageLimit?: boolean;
   modelRefused?: boolean;
+  model?: string | undefined;
+  accountLimit?: boolean;
 }
 
 export class Cooldowns {
-  private readonly until = new Map<Provider, number>();
+  private readonly until = new Map<string, number>();
 
   constructor(private readonly clock: Clock) {}
 
@@ -22,27 +24,35 @@ export class Cooldowns {
     if (failure.modelRefused) return;
     if (failure.status === 429) {
       const fallback = failure.usageLimit ? USAGE_LIMIT_MS : RATE_LIMIT_MS;
-      this.hold(provider, this.clock.now() + (retryAfterMs(failure.retryAfter, this.clock.now()) ?? fallback));
+      const at = this.clock.now() + (retryAfterMs(failure.retryAfter, this.clock.now()) ?? fallback);
+      this.hold(failure.model && !failure.accountLimit ? modelKey(provider, failure.model) : provider, at);
     } else if (failure.status === 401) {
       this.hold(provider, this.clock.now() + SIGNED_OUT_MS);
     }
   }
 
-  holdUntil(provider: Provider, at: number): void {
-    this.hold(provider, at);
+  holdUntil(provider: Provider, at: number, model?: string): void {
+    this.hold(model ? modelKey(provider, model) : provider, at);
   }
 
-  cooling(provider: Provider): boolean {
-    return (this.until.get(provider) ?? 0) > this.clock.now();
+  cooling(provider: Provider, model?: string): boolean {
+    return this.remainingMs(provider, model) > 0;
   }
 
-  remainingMs(provider: Provider): number {
-    return Math.max(0, (this.until.get(provider) ?? 0) - this.clock.now());
+  remainingMs(provider: Provider, model?: string): number {
+    const now = this.clock.now();
+    const whole = this.until.get(provider) ?? 0;
+    const one = model ? (this.until.get(modelKey(provider, model)) ?? 0) : 0;
+    return Math.max(0, Math.max(whole, one) - now);
   }
 
-  private hold(provider: Provider, at: number): void {
-    this.until.set(provider, Math.max(at, this.until.get(provider) ?? 0));
+  private hold(key: string, at: number): void {
+    this.until.set(key, Math.max(at, this.until.get(key) ?? 0));
   }
+}
+
+function modelKey(provider: Provider, model: string): string {
+  return `${provider}:${model}`;
 }
 
 export function retryAfterMs(value: string | null | undefined, now: number): number | null {

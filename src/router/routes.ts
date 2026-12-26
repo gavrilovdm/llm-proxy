@@ -57,14 +57,14 @@ export async function handleRoute(
   }
   const tier = await router.tier(body.profile, profile, typeof body.text === "string" ? body.text : null, ask, project);
   const skipped: string[] = [];
-  const cooling: Provider[] = [];
+  const cooling: number[] = [];
   for (const candidate of router.list(profile, tier)) {
     const choice = router.choose(candidate);
     if ((runtimes.length && !runtimes.includes(choice.runtime)) || avoid.includes(choice.provider)) continue;
     if (!router.allows(project, choice.provider)) continue;
-    if (router.cooldowns.cooling(choice.provider)) {
+    if (router.cooldowns.cooling(choice.provider, candidate.model)) {
       skipped.push(candidate.model);
-      cooling.push(choice.provider);
+      cooling.push(router.cooldowns.remainingMs(choice.provider, candidate.model));
       continue;
     }
     router.logRoute(body.profile, tier, candidate.model, skipped);
@@ -85,7 +85,7 @@ export async function handleRoute(
     write(response, 503, { error: { message, type: "api_error", code: null } });
     return;
   }
-  const seconds = Math.max(1, Math.ceil(Math.min(...cooling.map((provider) => router.cooldowns.remainingMs(provider))) / 1000));
+  const seconds = Math.max(1, Math.ceil(Math.min(...cooling) / 1000));
   write(response, 503, { error: { message, type: "api_error", code: null }, retry_after: seconds }, { "retry-after": String(seconds) });
 }
 
@@ -100,13 +100,14 @@ export function handleRouteReport(body: unknown, response: ServerResponse, route
   }
   const provider = body.provider as Provider;
   const resetAt = parseReset(body.reset_at);
-  if (resetAt === undefined) {
-    refuse(response, "reset_at must be an ISO time or epoch seconds.");
+  if (resetAt === undefined || (body.model !== undefined && (typeof body.model !== "string" || !body.model))) {
+    refuse(response, "reset_at must be an ISO time or epoch seconds, and model a model name.");
     return;
   }
+  const model = typeof body.model === "string" ? body.model : undefined;
   if (body.outcome === "signed-out") router.cooldowns.observe(provider, { status: 401 });
-  else if (resetAt !== null) router.cooldowns.holdUntil(provider, resetAt);
-  else router.cooldowns.observe(provider, { status: 429, usageLimit: true });
+  else if (resetAt !== null) router.cooldowns.holdUntil(provider, resetAt, model);
+  else router.cooldowns.observe(provider, { status: 429, usageLimit: true, model });
   response.writeHead(204);
   response.end();
 }
