@@ -17,8 +17,8 @@ Every consumer names a fixed model, so a new model release means a change in eac
 The owner chose stages 1 and 2 of the proposed plan and "a hybrid scheme: a deterministic router + a classifier (Haiku or an OpenAI analogue)" (translated from Russian). For this repo that means:
 
 - A client can ask for a task profile instead of a model. The proxy keeps, for each profile, an ordered list of candidate models and sends the request to the first one that can take it now.
-- A subscription that hit its limit or lost its sign-in is skipped until it works again, and the next request goes straight to the next candidate. A server error or a network failure sends the same request to the next candidate. A request the upstream rejects as invalid goes back to the client: it neither falls back nor takes the subscription out.
-- A small classifier rates how hard and how risky a request is, and the deterministic part uses that rating to choose inside the profile. The classifier never names a model.
+- A subscription that hit its limit or lost its sign-in is skipped until it works again: the request that met the limit goes on to the next candidate, and later requests go straight to it. A server error or a network failure sends the same request to the next candidate. A request the upstream rejects as invalid goes back to the client: it neither falls back nor takes the subscription out.
+- A small classifier rates how hard and how risky a request is, and the deterministic part can use that rating to choose inside the profile. The classifier never names a model. By default it only logs its rating (`shadow`), as issue #33 says, until it is switched on.
 - Agent runtimes (Codex, Claude Code) can ask the proxy which model, effort and runtime to start a run with, and report a limit they hit.
 - A new model reaches every consumer of a profile by a change in the proxy alone.
 
@@ -34,7 +34,7 @@ The owner chose stages 1 and 2 of the proposed plan and "a hybrid scheme: a dete
 - A run of an agent never switches model or runtime while it runs, as the owner decided for hub's GPT roles on 2026-12-26 ([gavrilovdm/hub#312](https://github.com/gavrilovdm/hub/issues/312)). The runtime asks for a route before the run instead.
 - The proxy never switches a model after it started sending the answer.
 - The content of a request cannot lower its own handling: the classifier can raise a tier, never lower it below the profile's floor.
-- A fallback can send a project's prompts to the other subscription. A route request can name providers to avoid; a list of allowed providers per project belongs to stage 3.
+- A fallback can send a project's prompts to the other subscription. A project can be limited to a list of providers, and neither a fallback nor a route ever picks a provider outside it; a route request can also name providers to avoid.
 - Explicit model names, the `cpx*` aliases and the consumer contracts keep working as they are.
 - The proxy keeps listening on `127.0.0.1` only; prompt text stays out of logs and, by default, out of spans, including the classifier's input.
 - New providers such as DeepSeek or OpenRouter are stage 3, out of this change; adding one later is a registry entry and an adapter.
