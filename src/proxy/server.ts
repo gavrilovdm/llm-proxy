@@ -224,7 +224,7 @@ async function forward(
       await forwardChat(chat as unknown as ChatRequest, request, response, openAi);
       return;
     }
-    const accessToken = await claudeAccessToken(options, response);
+    const accessToken = await claudeAccessToken(options, response, router);
     if (accessToken) await forwardOpenAiChatCompletion(chat, request, response, options, http, accessToken, observeClaude(router));
     return;
   }
@@ -234,7 +234,7 @@ async function forward(
     return;
   }
 
-  const accessToken = await claudeAccessToken(options, response);
+  const accessToken = await claudeAccessToken(options, response, router);
   if (!accessToken) return;
 
   // If the client hangs up mid-stream, stop paying for the upstream generation.
@@ -309,11 +309,13 @@ function isOpenAiModelsPath(pathname: string): boolean {
 async function claudeAccessToken(
   options: ProxyServerOptions,
   response: ServerResponse,
+  router: Router,
 ): Promise<string | null> {
   try {
     return await options.tokens.getAccessToken();
   } catch (error) {
     if (!(error instanceof OAuthError) || error.code !== "login_required") throw error;
+    router.cooldowns.observe("anthropic", { status: 401 });
     writeError(response, 401, "authentication_error", error.message);
     return null;
   }
@@ -346,6 +348,7 @@ const STREAM_ERROR_STATUS: Readonly<Record<string, number>> = {
 };
 
 function claudeEffort(requested: unknown, candidate: string | undefined): string | undefined {
+  if (!candidate) return undefined;
   return typeof requested === "string" && CLAUDE_EFFORTS.has(requested) ? requested : candidate;
 }
 
@@ -462,7 +465,16 @@ async function forwardOpenAiChatCompletion(
       }
       ({ usage, text: answer } = streamed);
     } else {
-      const anthropic = (await upstreamResponse.json()) as AnthropicMessageResponse;
+      let anthropic: AnthropicMessageResponse;
+      try {
+        anthropic = (await upstreamResponse.json()) as AnthropicMessageResponse;
+      } catch (error) {
+        if (routing.fallback && !response.headersSent && routing.fallback.takeOver({ status: null }, async () => writeError(response, 502, "api_error", "Upstream request failed."))) {
+          record.fail(error);
+          return;
+        }
+        throw error;
+      }
       const completion = toOpenAiChatCompletion(anthropic, openAiRequest.model);
       writeJson(response, 200, completion);
       usage = toTokenUsage(anthropic.usage);
@@ -522,11 +534,12 @@ async function forwardAuto(
         return true;
       },
     };
-    await sendCandidate(chat, candidate, provider, profileName, fallback, request, response, options, http, openAi, router);
-    if (!tookOver) {
-      router.logRoute(profileName, tier, candidate.model, skipped);
-      return;
+    try {
+      await sendCandidate(chat, candidate, provider, profileName, fallback, request, response, options, http, openAi, router);
+    } finally {
+      if (!tookOver) router.logRoute(profileName, tier, candidate.model, skipped);
     }
+    if (!tookOver) return;
     skipped.push(candidate.model);
   }
 
@@ -572,10 +585,15 @@ async function sendCandidate(
   try {
     accessToken = await options.tokens.getAccessToken();
   } catch (error) {
-    if (!(error instanceof OAuthError) || error.code !== "login_required") throw error;
-    routing.observe({ status: 401 });
-    const write = async () => writeError(response, 401, "authentication_error", error.message);
-    if (!fallback.takeOver({ status: 401 }, write)) await write();
+    if (error instanceof OAuthError && error.code === "login_required") {
+      routing.observe({ status: 401 });
+      const write = async () => writeError(response, 401, "authentication_error", error.message);
+      if (!fallback.takeOver({ status: 401 }, write)) await write();
+      return;
+    }
+    options.logger.error(describe(error));
+    const write = async () => writeError(response, 502, "api_error", "Upstream request failed.");
+    if (!fallback.takeOver({ status: null }, write)) await write();
     return;
   }
   await forwardOpenAiChatCompletion({ ...chat, model: candidate.model }, request, response, options, http, accessToken, routing);

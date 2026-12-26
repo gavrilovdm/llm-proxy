@@ -412,6 +412,7 @@ export async function writeOpenAiStream(
       });
     }
   }
+  if (!started && holdUntilContent) throw new Error("The upstream stream ended before any content.");
   start();
   response.write("data: [DONE]\n\n");
   response.end();

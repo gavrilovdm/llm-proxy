@@ -8,6 +8,7 @@ import { isProjectName } from "../proxy/headers.js";
 const RUNTIMES: readonly Runtime[] = ["claude", "codex"];
 const PROVIDERS: readonly Provider[] = ["anthropic", "openai"];
 const OUTCOMES = ["usage-limit", "signed-out"] as const;
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
 
 export function isRoutePath(path: string): boolean {
   return path === "/v1/route" || path === "/route";
@@ -115,6 +116,7 @@ function parseReset(value: unknown): number | null | undefined {
   if (value === undefined || value === null) return null;
   if (typeof value === "number" && Number.isFinite(value)) return value * 1000;
   if (typeof value === "string") {
+    if (!ISO_TIME.test(value)) return undefined;
     const at = Date.parse(value);
     return Number.isNaN(at) ? undefined : at;
   }

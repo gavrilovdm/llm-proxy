@@ -62,7 +62,8 @@ export async function loadRouterConfig(path: string, logger: Logger): Promise<Ro
   try {
     return parseRouterConfig(JSON.parse(text));
   } catch (error) {
-    logger.warn(`router: ${path} is not valid (${error instanceof Error ? error.message : String(error)}), auto requests and routes are refused until it is fixed`);
+    const reason = error instanceof SyntaxError ? "not valid JSON" : error instanceof Error ? error.message : String(error);
+    logger.warn(`router: ${path} is not valid (${reason}), auto requests and routes are refused until it is fixed`);
     return INVALID_ROUTER_CONFIG;
   }
 }

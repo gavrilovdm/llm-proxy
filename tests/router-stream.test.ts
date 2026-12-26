@@ -112,6 +112,25 @@ describe("routed Claude streams", () => {
     expect(explicit.http.requests).toHaveLength(1);
   });
 
+  it("R17 a Claude stream that ends before content falls back", async () => {
+    const proxy = await startProxy({
+      router: { config },
+      handler: (request) => (request.url === ANTHROPIC_MESSAGES ? claudeStream([claudeStart]) : openAiText("from gpt")),
+    });
+    const response = await proxy.chat(ask("duo", { stream: true }));
+    expect(response.status).toBe(200);
+    const text = await response.text();
+    expect(text).toContain("from gpt");
+    expect(text.match(/"role":"assistant"/g)).toHaveLength(1);
+    expect(proxy.lines).toContain("route profile=duo tier=standard model=gpt-6.3-astra skipped=claude-opus-5-6");
+    await closeProxies();
+
+    const explicit = await startProxy({ handler: () => claudeStream([claudeStart]) });
+    const today = await explicit.chat({ model: "claude-opus-5-6", stream: true, messages: [{ role: "user", content: "ping" }] });
+    expect(today.status).toBe(200);
+    expect(await today.text()).toContain("[DONE]");
+  });
+
   it("R17 a network failure inside a held Claude stream falls back", async () => {
     const proxy = await startProxy({
       router: { config },
@@ -142,6 +161,8 @@ describe("routed Claude streams", () => {
     await proxy.chat(ask("duo", { reasoning_effort: "minimal" }));
     expect((await bodies())[0]!.output_config).toEqual({ effort: "high" });
     await proxy.chat(ask("plain"));
+    expect((await bodies())[0]!.output_config).toBeUndefined();
+    await proxy.chat(ask("plain", { reasoning_effort: "high" }));
     expect((await bodies())[0]!.output_config).toBeUndefined();
     await proxy.chat({ model: "claude-opus-5-6", reasoning_effort: "high", messages: [{ role: "user", content: "ping" }] });
     expect((await bodies())[0]!.output_config).toBeUndefined();

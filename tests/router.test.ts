@@ -5,6 +5,7 @@ import { fakeClock, jsonResponse } from "./support/stubs.js";
 import { ANTHROPIC_MESSAGES, claudeMessage, openAiText, sentBody } from "./support/router.js";
 import { parseRouterConfig } from "../src/router/profiles.js";
 import { RESPONSES_URL } from "./support/openai-proxy.js";
+import { OAuthError } from "../src/errors.js";
 
 afterEach(closeProxies);
 
@@ -205,6 +206,50 @@ describe("auto requests", () => {
     const halfCooling = await mixed.chat(ask("duo"));
     expect(halfCooling.status).toBe(502);
     expect(mixed.http.requests.map((request) => request.url)).toEqual([RESPONSES_URL]);
+  });
+
+  it("R3 falls back when the Claude body or token fails before the answer", async () => {
+    const cut = await startProxy({
+      router: { config: twoWay },
+      handler: (request) => {
+        if (request.url !== ANTHROPIC_MESSAGES) return openAiText("fallback");
+        const body = new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('{"id":"msg_1","content":['));
+            controller.error(new TypeError("terminated"));
+          },
+        });
+        return new Response(body, { status: 200, headers: { "content-type": "application/json" } });
+      },
+    });
+    const afterCut = await cut.chat(ask("duo"));
+    expect(afterCut.status).toBe(200);
+    expect((await afterCut.json()).choices[0].message.content).toBe("fallback");
+    await closeProxies();
+
+    const withSolo = config({
+      duo: { candidates: [{ model: "claude-opus-5-6", effort: "medium" }, { model: "gpt-6.3-astra", effort: "high" }] },
+      solo: { candidates: [{ model: "claude-sonnet-5-6" }] },
+    });
+    for (const failure of [new OAuthError("refresh failed", "http_503"), new TypeError("fetch failed")]) {
+      const proxy = await startProxy({
+        router: { config: withSolo },
+        claudeTokens: { getAccessToken: async () => Promise.reject(failure) },
+        handler: () => openAiText("fallback"),
+      });
+      const response = await proxy.chat(ask("duo"));
+      expect((await response.json()).choices[0].message.content).toBe("fallback");
+      const alone = await proxy.chat(ask("solo"));
+      expect(alone.status).toBe(502);
+      await closeProxies();
+    }
+    const signedOut = await startProxy({
+      router: { config: withSolo },
+      claudeTokens: { getAccessToken: async () => Promise.reject(new OAuthError("sign in again", "login_required")) },
+      handler: () => openAiText("fallback"),
+    });
+    expect((await signedOut.chat({ model: "claude-opus-5-6", messages: [{ role: "user", content: "hi" }] })).status).toBe(401);
+    expect((await signedOut.send("/v1/route", { profile: "duo" }).then((r) => r.json())).provider).toBe("openai");
   });
 
   it("R5 a refused model or permission does not cool the subscription", async () => {

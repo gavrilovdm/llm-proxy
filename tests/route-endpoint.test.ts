@@ -84,7 +84,7 @@ describe("/v1/route", () => {
     clock.advance(46_000);
     expect(await model()).toBe("claude-opus-5-6");
 
-    for (const bad of [{}, { provider: "deepseek", outcome: "usage-limit" }, { provider: "openai", outcome: "tired" }, { provider: "openai", outcome: "usage-limit", reset_at: "soon" }]) {
+    for (const bad of [{}, { provider: "deepseek", outcome: "usage-limit" }, { provider: "openai", outcome: "tired" }, { provider: "openai", outcome: "usage-limit", reset_at: "soon" }, { provider: "openai", outcome: "usage-limit", reset_at: "1" }]) {
       expect((await report(bad)).status).toBe(400);
     }
   });
