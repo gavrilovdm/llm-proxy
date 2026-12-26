@@ -33,7 +33,7 @@ Status: accepted
 - R5: `it("R5 a limit puts the subscription in a cooldown")` (`tests/router.test.ts`): `Retry-After`, a usage limit without it, another 429, a sign-in failure, a 429 on `/v1/responses` and on the passthrough, an explicit model during a cooldown, the end of a cooldown on a fake clock; `it("R5 a refused model or permission does not cool the subscription")`: a "usage credits" 429 and a 403 move the request on and leave Claude out of any cooldown.
 - R6: `it("R6 answers when no candidate can take the request")` (`tests/router.test.ts`): every candidate failed, every one cooling, and one cooling with the rest failed.
 - R7: `it("R7 explicit models and aliases keep their upstream")` (`tests/router.test.ts`): a model name and an alias of each subscription, with a profile configured that names the other subscription; `tests/consumer-contracts.test.ts` passes unchanged.
-- R8: `it("R8 reads profiles from router.json and keeps the shipped ones on a bad file")` (`tests/router-config.test.ts`): a missing file, a valid one, each kind of bad file marked invalid; `it("R8 a bad router.json stops routing until it is fixed")` (`tests/router-config.test.ts`): `auto` and `/v1/route` get 503 with nothing sent, an explicit model still works.
+- R8: `it("R8 reads profiles from router.json and marks a bad file invalid")` (`tests/router-config.test.ts`): a missing file, a valid one, each kind of bad file marked invalid; `it("R8 a bad router.json stops routing until it is fixed")` (`tests/router-config.test.ts`): `auto` and `/v1/route` get 503 with nothing sent, an explicit model still works.
 - R9: `it("R9 lists the profiles as models")` (`tests/router.test.ts`).
 - R10: `it("R10 a high rating selects the high list")` (`tests/router-classifier.test.ts`): the text sent to the classifier, its limit, both kinds of high.
 - R11: `it("R11 the classifier never lowers the tier")` (`tests/router-classifier.test.ts`): a failure, a slow answer on a fake clock, unknown values, a profile without a high list, the classify profile in a cooldown.
@@ -113,4 +113,4 @@ A classifier answer in `shadow` arrives after the request was sent; the proxy lo
 
 ## Amendments
 
-- none
+- 2026-12-26, from the review of the spec PR #36 (nits): R8 also counts as a wrong shape an unknown top-level key and a project name that the `x-cpx-project` header could never carry. R17 maps `billing_error` to 402 and `conflict_error` to 409, so inside a stream they go back to the client as in R3. In R5 a Claude 429 with `anthropic-ratelimit-unified-status: rejected` is a usage limit even when its text says "usage credits". The R8 test is named `R8 reads profiles from router.json and marks a bad file invalid`.

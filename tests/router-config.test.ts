@@ -11,7 +11,7 @@ import { ANTHROPIC_MESSAGES, claudeMessage } from "./support/router.js";
 afterEach(closeProxies);
 
 describe("router.json", () => {
-  it("R8 reads profiles from router.json and keeps the shipped ones on a bad file", async () => {
+  it("R8 reads profiles from router.json and marks a bad file invalid", async () => {
     const dir = await mkdtemp(join(tmpdir(), "router-"));
     const warnings: string[] = [];
     const logger = { info: () => {}, warn: (line: string) => void warnings.push(line), error: () => {} };
@@ -36,7 +36,7 @@ describe("router.json", () => {
     expect(read.profiles.extraction?.high).toEqual([{ model: "claude-sonnet-5-6" }]);
     expect(read.profiles.coding).toEqual(SHIPPED_PROFILES.coding);
 
-    for (const bad of ["not json", "[]", JSON.stringify({ classifier: "loud" }), JSON.stringify({ profiles: { x: { candidates: [] } } }), JSON.stringify({ profiles: { x: { candidates: [{ effort: "high" }] } } }), JSON.stringify({ projects: { a: { providers: ["deepseek"] } } })]) {
+    for (const bad of ["not json", "[]", JSON.stringify({ classifier: "loud" }), JSON.stringify({ profiles: { x: { candidates: [] } } }), JSON.stringify({ profiles: { x: { candidates: [{ effort: "high" }] } } }), JSON.stringify({ projects: { a: { providers: ["deepseek"] } } }), JSON.stringify({ project: { a: { providers: ["openai"] } } }), JSON.stringify({ projects: { "job agent": { providers: ["openai"] } } })]) {
       await writeFile(path, bad);
       warnings.length = 0;
       expect(await loadRouterConfig(path, logger)).toBe(INVALID_ROUTER_CONFIG);

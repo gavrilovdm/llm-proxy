@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import type { Logger } from "../ports.js";
+import { isProjectName } from "../proxy/headers.js";
 import type { Provider } from "./cooldowns.js";
 
 export type ClassifierMode = "off" | "shadow" | "on";
@@ -47,6 +48,7 @@ export const INVALID_ROUTER_CONFIG: RouterConfig = { ...DEFAULT_ROUTER_CONFIG, i
 
 const MODES: readonly ClassifierMode[] = ["off", "shadow", "on"];
 const PROVIDERS: readonly Provider[] = ["anthropic", "openai"];
+const KEYS: readonly string[] = ["classifier", "profiles", "projects"];
 
 export async function loadRouterConfig(path: string, logger: Logger): Promise<RouterConfig> {
   let text: string;
@@ -67,6 +69,8 @@ export async function loadRouterConfig(path: string, logger: Logger): Promise<Ro
 
 export function parseRouterConfig(value: unknown): RouterConfig {
   if (!isObject(value)) throw new Error("the file must hold a JSON object");
+  const unknown = Object.keys(value).find((key) => !KEYS.includes(key));
+  if (unknown !== undefined) throw new Error(`unknown key ${unknown}`);
   const classifier = value.classifier ?? DEFAULT_ROUTER_CONFIG.classifier;
   if (!MODES.includes(classifier as ClassifierMode)) throw new Error("classifier must be off, shadow or on");
   const profiles: Record<string, Profile> = { ...SHIPPED_PROFILES };
@@ -78,6 +82,7 @@ export function parseRouterConfig(value: unknown): RouterConfig {
   if (!isObject(value.projects)) throw new Error("projects must be an object");
   const projects: Record<string, { providers: Provider[] }> = {};
   for (const [name, project] of Object.entries(value.projects)) {
+    if (!isProjectName(name)) throw new Error(`project ${name} is not a name the x-cpx-project header can carry`);
     const providers = isObject(project) ? project.providers : undefined;
     if (!Array.isArray(providers) || !providers.every((entry) => PROVIDERS.includes(entry as Provider))) {
       throw new Error(`projects.${name}.providers must list anthropic or openai`);

@@ -224,6 +224,21 @@ describe("auto requests", () => {
       expect(proxy.http.requests.map((request) => request.url)).toEqual([ANTHROPIC_MESSAGES, RESPONSES_URL]);
       await closeProxies();
     }
+
+    const limited = await startProxy({
+      router: { config: twoWay },
+      handler: (request) =>
+        request.url === ANTHROPIC_MESSAGES
+          ? new Response(JSON.stringify({ type: "error", error: { type: "rate_limit_error", message: "Usage credits are required" } }), {
+              status: 429,
+              headers: { "anthropic-ratelimit-unified-status": "rejected" },
+            })
+          : openAiText("fallback"),
+    });
+    await limited.chat(ask("duo"));
+    limited.http.requests.length = 0;
+    await limited.chat(ask("duo"));
+    expect(limited.http.requests.map((request) => request.url)).toEqual([RESPONSES_URL]);
   });
 
   it("R7 explicit models and aliases keep their upstream", async () => {

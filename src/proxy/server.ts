@@ -335,8 +335,10 @@ const CLAUDE_EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
 const STREAM_ERROR_STATUS: Readonly<Record<string, number>> = {
   invalid_request_error: 400,
   authentication_error: 401,
+  billing_error: 402,
   permission_error: 403,
   not_found_error: 404,
+  conflict_error: 409,
   request_too_large: 413,
   rate_limit_error: 429,
   api_error: 500,
@@ -374,7 +376,7 @@ async function claudeFailure(upstreamResponse: Response): Promise<Failure> {
     status: upstreamResponse.status,
     retryAfter: upstreamResponse.headers.get("retry-after"),
     usageLimit: rejected || /usage[ _]limit/i.test(text),
-    modelRefused: upstreamResponse.status === 429 && USAGE_CREDITS.test(text),
+    modelRefused: upstreamResponse.status === 429 && !rejected && USAGE_CREDITS.test(text),
   };
 }
 

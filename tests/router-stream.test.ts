@@ -66,6 +66,17 @@ describe("routed Claude streams", () => {
     expect(invalid.http.requests).toHaveLength(1);
     await closeProxies();
 
+    for (const [type, status] of [["billing_error", 402], ["conflict_error", 409]] as const) {
+      const proxy = await startProxy({
+        router: { config },
+        handler: (request) => (request.url === ANTHROPIC_MESSAGES ? claudeStream([claudeStart, claudeStreamError(type)]) : openAiText()),
+      });
+      const back = await proxy.chat(ask("duo", { stream: true }));
+      expect(back.status).toBe(status);
+      expect(proxy.http.requests).toHaveLength(1);
+      await closeProxies();
+    }
+
     const last = await startProxy({
       router: { config },
       handler: () => claudeStream([claudeStart, claudeStreamError("overloaded_error", "busy")]),
