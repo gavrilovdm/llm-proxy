@@ -613,7 +613,13 @@ function askFor(request: IncomingMessage, options: ProxyServerOptions, http: Htt
       }
       return completionText(translator.completion());
     }
-    const accessToken = await options.tokens.getAccessToken();
+    let accessToken: string;
+    try {
+      accessToken = await options.tokens.getAccessToken();
+    } catch (error) {
+      if (error instanceof OAuthError && error.code === "login_required") router.cooldowns.observe("anthropic", { status: 401 });
+      throw error;
+    }
     const headers = buildUpstreamHeaders(request.headers, accessToken);
     headers.set("content-type", "application/json");
     const upstreamResponse = await http.send(

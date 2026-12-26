@@ -299,6 +299,42 @@ describe("auto requests", () => {
     expect(await models()).toEqual(["gpt-6-luna"]);
   });
 
+  it("R5 a cooldown follows the upstream name of an alias", async () => {
+    const clock = fakeClock();
+    const aliased = config({
+      alias: { candidates: [{ model: "cpxsol" }, { model: "gpt-6-luna" }] },
+      full: { candidates: [{ model: "gpt-6.2-sol" }, { model: "gpt-6-luna" }] },
+      opus: { candidates: [{ model: "claude-opus-5" }, { model: "gpt-6-luna" }] },
+    });
+    const proxy = await startProxy({
+      router: { config: aliased, clock },
+      handler: async (request) => {
+        const body = await sentBody(request);
+        if (body.model === "gpt-6.2-sol") {
+          return jsonResponse({ error: { code: "subscription_sharing_usage_limit_exceeded", message: "Usage limit reached." } }, 429);
+        }
+        return request.url === ANTHROPIC_MESSAGES ? claudeMessage("claude") : openAiText("luna");
+      },
+    });
+    const models = async () => Promise.all(proxy.http.requests.splice(0).map(async (request) => (await sentBody(request)).model));
+    const route = async (profile: string) => (await (await proxy.send("/v1/route", { profile })).json()).model;
+
+    await proxy.chat(ask("alias"));
+    expect(await models()).toEqual(["gpt-6.2-sol", "gpt-6-luna"]);
+    await proxy.chat(ask("alias"));
+    expect(await models()).toEqual(["gpt-6-luna"]);
+    expect(await route("alias")).toBe("gpt-6-luna");
+    expect(await route("full")).toBe("gpt-6-luna");
+
+    clock.advance(61 * 60_000);
+    expect(await route("full")).toBe("gpt-6.2-sol");
+    await proxy.send("/v1/route/report", { provider: "openai", outcome: "usage-limit", model: "cpxsol" });
+    expect(await route("full")).toBe("gpt-6-luna");
+    clock.advance(61 * 60_000);
+    await proxy.send("/v1/route/report", { provider: "anthropic", outcome: "usage-limit", model: "cpxopus" });
+    expect(await route("opus")).toBe("gpt-6-luna");
+  });
+
   it("R5 a refused model or permission does not cool the subscription", async () => {
     const refusals = [
       () => jsonResponse({ type: "error", error: { type: "rate_limit_error", message: "Usage credits are required" } }, 429),

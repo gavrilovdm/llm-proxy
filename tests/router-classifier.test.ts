@@ -4,6 +4,7 @@ import { completed, created, sse, textEvents } from "./support/openai.js";
 import { jsonResponse } from "./support/stubs.js";
 import { ANTHROPIC_MESSAGES, claudeMessage, claudeRating, isClassifierCall, openAiText, sentBody } from "./support/router.js";
 import { parseRouterConfig, type ClassifierMode } from "../src/router/profiles.js";
+import { OAuthError } from "../src/errors.js";
 
 afterEach(closeProxies);
 
@@ -54,6 +55,38 @@ async function routed(options: {
 }
 
 describe("the classifier", () => {
+  it("R10 a plain string input is rated too", async () => {
+    const proxy = await startProxy({
+      router: { config: config("on"), wait: never },
+      handler: async (request) =>
+        isClassifierCall(await sentBody(request)) ? claudeRating({ complexity: "high", risk: "low" }) : claudeMessage("answer"),
+    });
+    await proxy.send("/v1/chat/completions", { model: "auto/tiered", input: "migrate the billing tables" });
+    const bodies = await Promise.all(proxy.http.requests.map(sentBody));
+    expect(JSON.stringify(bodies.filter(isClassifierCall))).toContain("migrate the billing tables");
+    expect(bodies.filter((body) => !isClassifierCall(body)).map((body) => body.model)).toEqual(["claude-opus-5-6"]);
+  });
+
+  it("R11 a lost Claude sign-in in the classifier cools Claude", async () => {
+    const proxy = await startProxy({
+      router: {
+        config: parseRouterConfig({
+          classifier: "on",
+          profiles: {
+            tiered: { candidates: [{ model: "claude-sonnet-5-6" }, { model: "gpt-6-luna" }], high: [{ model: "claude-opus-5-6" }] },
+            classify: { candidates: [{ model: "claude-haiku-5-5" }] },
+          },
+        }),
+        wait: never,
+      },
+      claudeTokens: { getAccessToken: async () => Promise.reject(new OAuthError("sign in again", "login_required")) },
+      handler: () => openAiText("luna"),
+    });
+    const route = await proxy.send("/v1/route", { profile: "tiered", text: "anything" });
+    const body = await route.json();
+    expect(body).toMatchObject({ tier: "standard", model: "gpt-6-luna" });
+  });
+
   it("R10 a high rating selects the high list", async () => {
     for (const rating of [{ complexity: "high", risk: "low" }, { complexity: "low", risk: "high" }]) {
       const { answeredBy, classifierCalls } = await routed({ mode: "on", rating: () => claudeRating(rating) });

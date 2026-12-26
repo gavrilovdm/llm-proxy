@@ -1,4 +1,6 @@
 import type { Clock } from "../ports.js";
+import { resolveOpenAiModel } from "../openai/models.js";
+import { MODEL_ALIASES } from "../proxy/openai-adapter.js";
 
 export type Provider = "anthropic" | "openai";
 
@@ -52,7 +54,8 @@ export class Cooldowns {
 }
 
 function modelKey(provider: Provider, model: string): string {
-  return `${provider}:${model}`;
+  const upstream = provider === "openai" ? resolveOpenAiModel(model) : (MODEL_ALIASES[model] ?? model);
+  return `${provider}:${upstream}`;
 }
 
 export function retryAfterMs(value: string | null | undefined, now: number): number | null {

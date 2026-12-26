@@ -44,6 +44,12 @@ describe("router.json", () => {
       expect(warnings[0]).toContain(path);
     }
 
+    await writeFile(path, '{"profiles": {"secret-looking": ');
+    warnings.length = 0;
+    await loadRouterConfig(path, logger);
+    expect(warnings[0]).toContain("not valid JSON");
+    expect(warnings[0]).not.toContain("secret-looking");
+
     const unreadable = join(dir, "folder.json");
     await mkdir(unreadable);
     warnings.length = 0;

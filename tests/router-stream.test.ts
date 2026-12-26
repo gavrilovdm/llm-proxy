@@ -102,6 +102,29 @@ describe("routed Claude streams", () => {
     expect(late.http.requests).toHaveLength(1);
     await closeProxies();
 
+    const broken = await startProxy({
+      router: { config },
+      handler: (request) => {
+        if (request.url !== ANTHROPIC_MESSAGES) return openAiText("never");
+        const events = [claudeStart, ...claudeTextEvents("half").slice(0, 2)];
+        let sent = false;
+        const body = new ReadableStream({
+          pull(controller) {
+            if (sent) return new Promise<void>((resolve) => setTimeout(() => resolve(controller.error(new TypeError("terminated"))), 20));
+            sent = true;
+            for (const event of events) controller.enqueue(new TextEncoder().encode(`event: x\ndata: ${JSON.stringify(event)}\n\n`));
+          },
+        });
+        return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+      },
+    });
+    const cut = await broken.chat(ask("duo", { stream: true }));
+    expect(await cut.text()).toContain("half");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(broken.lines).toContain("route profile=duo tier=standard model=claude-opus-5-6 skipped=");
+    expect(broken.http.requests).toHaveLength(1);
+    await closeProxies();
+
     const explicit = await startProxy({
       handler: () => claudeStream([claudeStart, claudeStreamError("overloaded_error")]),
     });

@@ -78,6 +78,7 @@ export function tierOf(rating: Rating | null): Tier {
 }
 
 export function lastUserText(messages: unknown): string | null {
+  if (typeof messages === "string") return messages || null;
   if (!Array.isArray(messages)) return null;
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index] as { role?: unknown; content?: unknown } | null;
