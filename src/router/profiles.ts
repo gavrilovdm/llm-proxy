@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import type { Logger } from "../ports.js";
+import type { Provider } from "./cooldowns.js";
 
 export type ClassifierMode = "off" | "shadow" | "on";
 
@@ -16,6 +17,7 @@ export interface Profile {
 export interface RouterConfig {
   classifier: ClassifierMode;
   profiles: Readonly<Record<string, Profile>>;
+  projects?: Readonly<Record<string, { providers: Provider[] }>>;
 }
 
 const opus = (effort: string): Candidate => ({ model: "claude-opus-5-6", effort });
@@ -41,6 +43,7 @@ export const SHIPPED_PROFILES: Readonly<Record<string, Profile>> = {
 export const DEFAULT_ROUTER_CONFIG: RouterConfig = { classifier: "shadow", profiles: SHIPPED_PROFILES };
 
 const MODES: readonly ClassifierMode[] = ["off", "shadow", "on"];
+const PROVIDERS: readonly Provider[] = ["anthropic", "openai"];
 
 export async function loadRouterConfig(path: string, logger: Logger): Promise<RouterConfig> {
   let text: string;
@@ -68,7 +71,17 @@ export function parseRouterConfig(value: unknown): RouterConfig {
     if (!isObject(value.profiles)) throw new Error("profiles must be an object");
     for (const [name, profile] of Object.entries(value.profiles)) profiles[name] = parseProfile(name, profile);
   }
-  return { classifier: classifier as ClassifierMode, profiles };
+  if (value.projects === undefined) return { classifier: classifier as ClassifierMode, profiles };
+  if (!isObject(value.projects)) throw new Error("projects must be an object");
+  const projects: Record<string, { providers: Provider[] }> = {};
+  for (const [name, project] of Object.entries(value.projects)) {
+    const providers = isObject(project) ? project.providers : undefined;
+    if (!Array.isArray(providers) || !providers.every((entry) => PROVIDERS.includes(entry as Provider))) {
+      throw new Error(`projects.${name}.providers must list anthropic or openai`);
+    }
+    projects[name] = { providers: providers as Provider[] };
+  }
+  return { classifier: classifier as ClassifierMode, profiles, projects };
 }
 
 function parseProfile(name: string, value: unknown): Profile {

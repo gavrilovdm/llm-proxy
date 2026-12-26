@@ -59,6 +59,11 @@ export class Router {
     return Object.hasOwn(this.config.profiles, name) ? this.config.profiles[name] : undefined;
   }
 
+  allows(project: string, provider: Provider): boolean {
+    const limited = this.config.projects && Object.hasOwn(this.config.projects, project) ? this.config.projects[project] : undefined;
+    return !limited || limited.providers.includes(provider);
+  }
+
   profileNames(): string[] {
     return Object.keys(this.config.profiles);
   }
@@ -72,25 +77,28 @@ export class Router {
     return { candidate, provider, runtime: runtimeOf(provider) };
   }
 
-  async tier(profileName: string, profile: Profile, text: string | null, ask: Ask): Promise<Tier> {
+  async tier(profileName: string, profile: Profile, text: string | null, ask: Ask, project: string): Promise<Tier> {
     const mode = this.config.classifier;
     if (mode === "off" || text === null || !profile.high?.length) return "standard";
     if (mode === "shadow") {
-      void this.rating(text, ask).then((rating) =>
+      void this.rating(text, ask, project).then((rating) =>
         this.logger.info(`route-shadow profile=${profileName} would=${tierOf(rating)}`),
       );
       return "standard";
     }
-    return tierOf(await this.rating(text, ask));
+    return tierOf(await this.rating(text, ask, project));
   }
 
   logRoute(profile: string, tier: Tier, model: string | null, skipped: string[]): void {
     this.logger.info(`route profile=${profile} tier=${tier} model=${model ?? "none"} skipped=${skipped.join(",")}`);
   }
 
-  private async rating(text: string, ask: Ask): Promise<Rating | null> {
+  private async rating(text: string, ask: Ask, project: string): Promise<Rating | null> {
     const classify = this.profile(CLASSIFY_PROFILE);
-    const candidate = classify?.candidates.find((entry) => !this.cooldowns.cooling(providerOf(entry.model)));
+    const candidate = classify?.candidates.find((entry) => {
+      const provider = providerOf(entry.model);
+      return this.allows(project, provider) && !this.cooldowns.cooling(provider);
+    });
     if (!candidate) return null;
     return rate(text, candidate.model, ask, () => this.wait(CLASSIFIER_TIMEOUT_MS));
   }

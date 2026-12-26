@@ -16,14 +16,25 @@ export function isRouteReportPath(path: string): boolean {
   return path === "/v1/route/report" || path === "/route/report";
 }
 
-export async function handleRoute(body: unknown, response: ServerResponse, router: Router, ask: Ask): Promise<void> {
+export async function handleRoute(
+  body: unknown,
+  response: ServerResponse,
+  router: Router,
+  ask: Ask,
+  headerProject: string,
+): Promise<void> {
   if (!isObject(body) || typeof body.profile !== "string") {
     refuse(response, "The body must be a JSON object with a profile.");
     return;
   }
   const runtimes = listOf(body.runtimes, RUNTIMES);
   const avoid = listOf(body.avoid_providers, PROVIDERS);
-  if (runtimes === null || avoid === null || (body.text !== undefined && typeof body.text !== "string")) {
+  if (
+    runtimes === null ||
+    avoid === null ||
+    (body.text !== undefined && typeof body.text !== "string") ||
+    (body.project !== undefined && typeof body.project !== "string")
+  ) {
     refuse(response, "runtimes, avoid_providers or text has a wrong value.");
     return;
   }
@@ -33,12 +44,14 @@ export async function handleRoute(body: unknown, response: ServerResponse, route
     return;
   }
 
-  const tier = await router.tier(body.profile, profile, typeof body.text === "string" ? body.text : null, ask);
+  const project = typeof body.project === "string" ? body.project : headerProject;
+  const tier = await router.tier(body.profile, profile, typeof body.text === "string" ? body.text : null, ask, project);
   const skipped: string[] = [];
   const cooling: Provider[] = [];
   for (const candidate of router.list(profile, tier)) {
     const choice = router.choose(candidate);
     if ((runtimes.length && !runtimes.includes(choice.runtime)) || avoid.includes(choice.provider)) continue;
+    if (!router.allows(project, choice.provider)) continue;
     if (router.cooldowns.cooling(choice.provider)) {
       skipped.push(candidate.model);
       cooling.push(choice.provider);

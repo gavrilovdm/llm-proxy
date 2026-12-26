@@ -223,6 +223,40 @@ describe("auto requests", () => {
     expect(ids).toEqual(expect.arrayContaining(["auto/review", "auto/coding", "auto/simple", "auto/classify"]));
   });
 
+  it("R16 a project stays on its providers", async () => {
+    const limited = parseRouterConfig({
+      classifier: "on",
+      profiles: {
+        duo: { candidates: [{ model: "claude-opus-5-6" }, { model: "gpt-6.3-astra" }], high: [{ model: "claude-opus-5-6" }, { model: "gpt-6.3-astra" }] },
+        claudeOnly: { candidates: [{ model: "claude-sonnet-5-6" }] },
+      },
+      projects: { "job-agent": { providers: ["openai"] }, private: { providers: ["anthropic"] } },
+    });
+    const proxy = await startProxy({
+      router: { config: limited, wait: () => new Promise(() => {}) },
+      handler: (request) => (request.url === ANTHROPIC_MESSAGES ? claudeMessage("c") : openAiText(JSON.stringify({ complexity: "low", risk: "low" }))),
+    });
+    const auto = await proxy.chat(ask("duo"));
+    expect(auto.status).toBe(200);
+    const urls = proxy.http.requests.map((request) => request.url);
+    expect(urls.every((url) => url === RESPONSES_URL)).toBe(true);
+    expect(urls).toHaveLength(2);
+
+    const none = await proxy.chat(ask("claudeOnly"));
+    expect(none.status).toBe(503);
+    expect(none.headers.get("retry-after")).toBeNull();
+
+    const routeByField = await (await proxy.send("/v1/route", { profile: "duo", project: "private" })).json();
+    expect(routeByField.model).toBe("claude-opus-5-6");
+    const routeByHeader = await (await proxy.send("/v1/route", { profile: "duo" })).json();
+    expect(routeByHeader.model).toBe("gpt-6.3-astra");
+
+    const before = proxy.http.requests.length;
+    const explicit = await proxy.chat({ model: "claude-opus-5-6", messages: [{ role: "user", content: "x" }] });
+    expect(explicit.status).toBe(200);
+    expect(proxy.http.requests.slice(before).map((request) => request.url)).toEqual([ANTHROPIC_MESSAGES]);
+  });
+
   it("R15 logs the route without prompt text", async () => {
     const proxy = await startProxy({
       router: { config: twoWay },

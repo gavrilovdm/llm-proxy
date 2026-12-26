@@ -14,6 +14,7 @@ import { verifyProxyKey } from "../keys.js";
 import {
   buildDownstreamHeaders,
   buildUpstreamHeaders,
+  extractProject,
   extractProxyKey,
 } from "./headers.js";
 import { fetchHttpClient } from "../adapters.js";
@@ -167,7 +168,7 @@ async function handle(
     });
     if (isRoutePath(path)) {
       const ask = askFor(request, options, http, openAiContext(options, http, router), router);
-      await handleRoute(body, response, router, ask);
+      await handleRoute(body, response, router, ask, extractProject(request.headers));
     } else handleRouteReport(body, response, router);
     return;
   }
@@ -422,14 +423,18 @@ async function forwardAuto(
     writeOpenAiError(response, 400, "invalid_request_error", `No profile named ${profileName}. GET /v1/models lists the auto/<profile> names.`);
     return;
   }
-  const tier = await router.tier(profileName, profile, lastUserText(chat.messages ?? chat.input), askFor(request, options, http, openAi, router));
+  const project = extractProject(request.headers);
+  const tier = await router.tier(profileName, profile, lastUserText(chat.messages ?? chat.input), askFor(request, options, http, openAi, router), project);
   const skipped: string[] = [];
+  const cooling: Provider[] = [];
   const last: { write: (() => Promise<void>) | null } = { write: null };
 
   for (const candidate of router.list(profile, tier)) {
     const { provider } = router.choose(candidate);
+    if (!router.allows(project, provider)) continue;
     if (router.cooldowns.cooling(provider)) {
       skipped.push(candidate.model);
+      cooling.push(provider);
       continue;
     }
     let tookOver = false;
@@ -454,12 +459,12 @@ async function forwardAuto(
     await last.write();
     return;
   }
-  const seconds = Math.max(1, Math.ceil(Math.min(...providersOf(router, profile, tier).map((p) => router.cooldowns.remainingMs(p))) / 1000));
+  if (!cooling.length) {
+    writeOpenAiError(response, 503, "api_error", `No candidate of ${profileName} is allowed for project ${project}.`);
+    return;
+  }
+  const seconds = Math.max(1, Math.ceil(Math.min(...cooling.map((p) => router.cooldowns.remainingMs(p))) / 1000));
   writeOpenAiError(response, 503, "api_error", `Every candidate of ${profileName} is in a cooldown.`, String(seconds));
-}
-
-function providersOf(router: Router, profile: NonNullable<ReturnType<Router["profile"]>>, tier: "standard" | "high"): Provider[] {
-  return [...new Set(router.list(profile, tier).map((candidate) => router.choose(candidate).provider))];
 }
 
 async function sendCandidate(

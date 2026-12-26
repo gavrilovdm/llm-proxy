@@ -199,6 +199,11 @@ curl -s http://127.0.0.1:8787/v1/route/report -H "Authorization: Bearer <cpx_key
   -d '{"provider":"anthropic","outcome":"usage-limit","reset_at":"2026-12-26T18:30:00Z"}'
 ```
 
+A project can be kept on some providers: `"projects": {"job-agent":
+{"providers": ["openai"]}}` in `router.json`. Its `auto` requests, its routes
+(the `project` field or the `x-cpx-project` header) and its classifier calls
+never use another provider; explicit models are not limited.
+
 Every routed request logs `route profile=… tier=… model=… skipped=…`, without
 prompt text. Cooldowns live in memory; a restart forgets them.
 

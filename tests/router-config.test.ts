@@ -30,7 +30,7 @@ describe("router.json", () => {
     expect(read.profiles.extraction?.high).toEqual([{ model: "claude-sonnet-5-6" }]);
     expect(read.profiles.coding).toEqual(SHIPPED_PROFILES.coding);
 
-    for (const bad of ["not json", "[]", JSON.stringify({ classifier: "loud" }), JSON.stringify({ profiles: { x: { candidates: [] } } }), JSON.stringify({ profiles: { x: { candidates: [{ effort: "high" }] } } })]) {
+    for (const bad of ["not json", "[]", JSON.stringify({ classifier: "loud" }), JSON.stringify({ profiles: { x: { candidates: [] } } }), JSON.stringify({ profiles: { x: { candidates: [{ effort: "high" }] } } }), JSON.stringify({ projects: { a: { providers: ["deepseek"] } } })]) {
       await writeFile(path, bad);
       warnings.length = 0;
       expect(await loadRouterConfig(path, logger)).toBe(DEFAULT_ROUTER_CONFIG);

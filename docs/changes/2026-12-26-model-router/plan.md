@@ -4,12 +4,12 @@ Spec: [spec.md](spec.md)
 
 ## Files
 
-- `src/router/profiles.ts` — shipped profiles, `router.json`, the classifier mode (R8, R12)
+- `src/router/profiles.ts` — shipped profiles, `router.json`, the classifier mode, the provider list of a project (R8, R12, R16)
 - `src/router/cooldowns.ts` — the cooldown of each subscription on an injected clock (R5, R14)
-- `src/router/router.ts` — profile lookup, tiers, the choice of a candidate, the route log line (R1, R10, R11, R12, R15)
+- `src/router/router.ts` — profile lookup, tiers, the choice of a candidate, the providers a project allows, the route log line (R1, R10, R11, R12, R15, R16)
 - `src/router/classifier.ts` — the rating request, its parsing and the tier (R10, R11)
-- `src/router/routes.ts` — `/v1/route` and `/v1/route/report` (R13, R14)
-- `src/proxy/server.ts` — `auto/<profile>` chat requests, the attempts and their fallback hook, cooldowns from every 429 and sign-in failure, the routes, the profiles in the model list (R1–R7, R9, R13–R15)
+- `src/router/routes.ts` — `/v1/route` and `/v1/route/report` (R13, R14, R16)
+- `src/proxy/server.ts` — `auto/<profile>` chat requests, the attempts and their fallback hook, cooldowns from every 429 and sign-in failure, the routes, the profiles in the model list (R1, R2, R3, R4, R5, R6, R7, R9, R13, R14, R15, R16)
 - `src/openai/forward.ts` — the fallback hook and cooldowns on the OpenAI call path (R3, R4, R5)
 - `src/proxy/call-record.ts`, `src/proxy/telemetry.ts`, `src/ports.ts` — the profile in the usage journal entry (R15)
 - `tests/router.test.ts`, `tests/router-config.test.ts`, `tests/router-classifier.test.ts`, `tests/route-endpoint.test.ts`, `tests/support/router.ts`, `tests/support/openai-proxy.ts` — the tests below and their stubs
@@ -27,7 +27,7 @@ Spec: [spec.md](spec.md)
 
 ## Tests that prove it
 
-- `tests/router.test.ts` → R1, R2, R3, R4, R5, R6, R7, R9, R15
+- `tests/router.test.ts` → R1, R2, R3, R4, R5, R6, R7, R9, R15, R16
 - `tests/router-config.test.ts` → R8
 - `tests/router-classifier.test.ts` → R10, R11, R12
 - `tests/route-endpoint.test.ts` → R13, R14
