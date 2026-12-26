@@ -271,7 +271,8 @@ describe("two subscriptions behind one proxy", () => {
       });
       const response = await send("/v1/models");
       expect(response.status).toBe(200);
-      return (await response.json()).data.map((model: { id: string }) => model.id);
+      const ids: string[] = (await response.json()).data.map((model: { id: string }) => model.id);
+      return ids.filter((id) => !id.startsWith("auto/"));
     };
     const claude = ["claude-opus-5", "cpxopus", "cpxsonnet", "cpxhaiku"];
     expect(await list(null)).toEqual([...claude, "gpt-6.2-sol", "cpxsol"]);

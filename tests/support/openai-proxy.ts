@@ -1,6 +1,7 @@
 import { generateProxyKey, hashProxyKey } from "../../src/keys.js";
 import type { TokenProvider, UsageRecord } from "../../src/ports.js";
 import { startProxyServer, type RunningProxy } from "../../src/proxy/server.js";
+import type { RouterOptions } from "../../src/router/router.js";
 import { completed, created, sse, textEvents } from "./openai.js";
 import { stubHttp } from "./stubs.js";
 
@@ -19,6 +20,7 @@ export async function startProxy(
     handler?: (request: Request) => Response | Promise<Response>;
     claudeTokens?: TokenProvider;
     openAiTokens?: TokenProvider;
+    router?: RouterOptions;
   } = {},
 ) {
   const http = stubHttp(options.handler ?? (() => sse([created, ...textEvents(["pong"]), completed()])));
@@ -34,6 +36,7 @@ export async function startProxy(
       logger: { info: log, warn: log, error: log },
       http,
       usage: { append: async (record) => void records.push(record), since: async () => records },
+      ...(options.router ? { router: options.router } : {}),
     },
     0,
   );

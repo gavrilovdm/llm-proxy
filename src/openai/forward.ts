@@ -1,6 +1,8 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Logger, UsageStore } from "../ports.js";
 import { startCallRecord } from "../proxy/call-record.js";
+import type { Failure } from "../router/cooldowns.js";
+import type { Fallback } from "../router/router.js";
 import type { TokenUsage } from "../proxy/openai-adapter.js";
 import { prepareChatRequest, wantsJson, type ChatRequest } from "./chat-request.js";
 import { ChatTranslator } from "./chat-response.js";
@@ -18,6 +20,9 @@ const MODEL_LIST_TIMEOUT_MS = 5_000;
 export interface ForwardContext extends OpenAiUpstream {
   logger: Logger;
   usage?: UsageStore | undefined;
+  observe?: ((failure: Failure) => void) | undefined;
+  fallback?: Fallback | undefined;
+  profile?: string | undefined;
 }
 
 interface Reply {
@@ -135,6 +140,7 @@ async function forwardCall(
       upstreamModel: resolveOpenAiModel(call.model),
       stream: call.stream,
       messages: call.messages,
+      ...(context.profile ? { profile: context.profile } : {}),
     },
     context,
   );
@@ -151,14 +157,28 @@ async function forwardCall(
     const failure = error instanceof OpenAiFailure ? error : null;
     record.fail(failure ? withoutUpstreamText(failure) : error, failure?.status);
     if (controller.signal.aborted) return;
+    const seen: Failure = {
+      status: failure?.status ?? null,
+      retryAfter: failure?.retryAfter ?? null,
+      usageLimit: isUsageLimit(failure),
+      model: resolveOpenAiModel(call.model),
+    };
+    context.observe?.(seen);
     if (!failure) context.logger.error(error instanceof Error ? error.message : String(error));
-    writeFailure(response, failure ?? new OpenAiFailure(502, { message: "The request to OpenAI failed." }), reply);
+    const written = failure ?? new OpenAiFailure(502, { message: "The request to OpenAI failed." });
+    if (!response.headersSent && context.fallback?.takeOver(seen, async () => writeFailure(response, written, reply))) return;
+    writeFailure(response, written, reply);
     return;
   }
 
   if (call.stream) response.end(reply.closing);
   else writeJson(response, 200, reply.body());
   record.succeed(reply.usage, reply.text);
+}
+
+export function isUsageLimit(failure: OpenAiFailure | null): boolean {
+  const { code, type } = failure?.body ?? {};
+  return /usage_limit/.test(`${code ?? ""} ${type ?? ""}`);
 }
 
 function withoutUpstreamText(failure: OpenAiFailure): Error {

@@ -14,6 +14,7 @@ import { verifyProxyKey } from "../keys.js";
 import {
   buildDownstreamHeaders,
   buildUpstreamHeaders,
+  extractProject,
   extractProxyKey,
 } from "./headers.js";
 import { fetchHttpClient } from "../adapters.js";
@@ -21,8 +22,16 @@ import { VERSION } from "../version.js";
 import { startCallRecord } from "./call-record.js";
 import type { ChatRequest } from "../openai/chat-request.js";
 import { OpenAiFailure } from "../openai/failure.js";
-import { forwardChat, forwardResponses, forwardSearch, listOpenAiModels, type ForwardContext } from "../openai/forward.js";
+import { forwardChat, forwardResponses, forwardSearch, isUsageLimit, listOpenAiModels, type ForwardContext } from "../openai/forward.js";
 import { isOpenAiModel, type ModelEntry } from "../openai/models.js";
+import { lastUserText, type Ask } from "../router/classifier.js";
+import type { Failure, Provider } from "../router/cooldowns.js";
+import { autoProfile, fallsBack, Router, type Fallback, type RouterOptions } from "../router/router.js";
+import type { Candidate } from "../router/profiles.js";
+import { handleRoute, handleRouteReport, isRoutePath, isRouteReportPath } from "../router/routes.js";
+import { ChatTranslator } from "../openai/chat-response.js";
+import { prepareChatRequest } from "../openai/chat-request.js";
+import { openResponseStream } from "../openai/stream.js";
 import {
   MODEL_ALIASES,
   toAnthropicMessagesRequest,
@@ -30,6 +39,7 @@ import {
   toTokenUsage,
   writeOpenAiStream,
   type AnthropicMessageResponse,
+  type StreamError,
   type OpenAiChatCompletionRequest,
   type TokenUsage,
 } from "./openai-adapter.js";
@@ -61,6 +71,7 @@ export interface ProxyServerOptions {
   /** Chat calls for the dashboard; without it the dashboard shows nothing. */
   usage?: UsageStore;
   openAiTokens?: TokenProvider;
+  router?: RouterOptions;
 }
 
 const OPENAI_NOT_CONNECTED: TokenProvider = {
@@ -74,10 +85,11 @@ const BODYLESS = new Set(["GET", "HEAD", "DELETE", "OPTIONS"]);
 
 export function createProxyServer(options: ProxyServerOptions): Server {
   const http = options.http ?? fetchHttpClient;
+  const router = new Router(options.router ?? {}, options.logger);
 
   return createServer((request, response) => {
     logAccess(request, response, options.logger);
-    handle(request, response, options, http).catch((error: unknown) => {
+    handle(request, response, options, http, router).catch((error: unknown) => {
       options.logger.error(describe(error));
       writeError(response, 502, "api_error", "Upstream request failed.");
     });
@@ -111,6 +123,7 @@ async function handle(
   response: ServerResponse,
   options: ProxyServerOptions,
   http: HttpClient,
+  router: Router,
 ): Promise<void> {
   if (request.url === "/healthz") {
     writeJson(response, 200, { status: "ok", version: VERSION });
@@ -149,7 +162,29 @@ async function handle(
     return;
   }
 
-  await forward(request, response, options, http);
+  if (request.method === "POST" && (isRoutePath(path) || isRouteReportPath(path))) {
+    const body = await readJson(request).catch((error: unknown) => {
+      if (error instanceof SyntaxError) return null;
+      throw error;
+    });
+    if (isRoutePath(path)) {
+      const ask = askFor(request, options, http, openAiContext(options, http, router), router);
+      await handleRoute(body, response, router, ask, extractProject(request.headers));
+    } else handleRouteReport(body, response, router);
+    return;
+  }
+
+  await forward(request, response, options, http, router);
+}
+
+function openAiContext(options: ProxyServerOptions, http: HttpClient, router: Router): ForwardContext {
+  return {
+    tokens: options.openAiTokens ?? OPENAI_NOT_CONNECTED,
+    http,
+    logger: options.logger,
+    usage: options.usage,
+    observe: (failure) => router.cooldowns.observe("openai", failure),
+  };
 }
 
 async function forward(
@@ -157,15 +192,11 @@ async function forward(
   response: ServerResponse,
   options: ProxyServerOptions,
   http: HttpClient,
+  router: Router,
 ): Promise<void> {
   const url = new URL(request.url ?? "/", options.upstream);
   const method = request.method ?? "GET";
-  const openAi: ForwardContext = {
-    tokens: options.openAiTokens ?? OPENAI_NOT_CONNECTED,
-    http,
-    logger: options.logger,
-    usage: options.usage,
-  };
+  const openAi = openAiContext(options, http, router);
 
   const forwardNative = method.toUpperCase() === "POST" ? nativeRoute(url.pathname) : undefined;
   if (forwardNative) {
@@ -184,21 +215,26 @@ async function forward(
   if (method.toUpperCase() === "POST" && isOpenAiChatCompletionsPath(url.pathname)) {
     const chat = (await readJson(request)) as OpenAiChatCompletionRequest;
     options.logger.info(`chat model=${chat.model} stream=${chat.stream === true}`);
+    const profile = autoProfile(chat.model);
+    if (profile !== null) {
+      await forwardAuto(chat, profile, request, response, options, http, openAi, router);
+      return;
+    }
     if (isOpenAiModel(chat.model)) {
       await forwardChat(chat as unknown as ChatRequest, request, response, openAi);
       return;
     }
-    const accessToken = await claudeAccessToken(options, response);
-    if (accessToken) await forwardOpenAiChatCompletion(chat, request, response, options, http, accessToken);
+    const accessToken = await claudeAccessToken(options, response, router);
+    if (accessToken) await forwardOpenAiChatCompletion(chat, request, response, options, http, accessToken, observeClaude(router));
     return;
   }
 
   if (method.toUpperCase() === "GET" && isOpenAiModelsPath(url.pathname)) {
-    await forwardModelList(request, response, options, http, openAi);
+    await forwardModelList(request, response, options, http, openAi, router);
     return;
   }
 
-  const accessToken = await claudeAccessToken(options, response);
+  const accessToken = await claudeAccessToken(options, response, router);
   if (!accessToken) return;
 
   // If the client hangs up mid-stream, stop paying for the upstream generation.
@@ -223,6 +259,9 @@ async function forward(
   } as RequestInit);
 
   const upstreamResponse = await http.send(upstreamRequest);
+  if (upstreamResponse.status === 429 || upstreamResponse.status === 401) {
+    router.cooldowns.observe("anthropic", await claudeFailure(upstreamResponse));
+  }
 
   response.writeHead(
     upstreamResponse.status,
@@ -270,14 +309,80 @@ function isOpenAiModelsPath(pathname: string): boolean {
 async function claudeAccessToken(
   options: ProxyServerOptions,
   response: ServerResponse,
+  router: Router,
 ): Promise<string | null> {
   try {
     return await options.tokens.getAccessToken();
   } catch (error) {
     if (!(error instanceof OAuthError) || error.code !== "login_required") throw error;
+    router.cooldowns.observe("anthropic", { status: 401 });
     writeError(response, 401, "authentication_error", error.message);
     return null;
   }
+}
+
+interface ClaudeRouting {
+  observe: (failure: Failure) => void;
+  fallback?: Fallback;
+  profile?: string;
+  effort?: string;
+}
+
+const USAGE_CREDITS = /usage credits/i;
+
+const ROUTER_INVALID = "~/.llm-proxy/router.json is not valid; fix it and restart the proxy.";
+
+const CLAUDE_EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
+
+const STREAM_ERROR_STATUS: Readonly<Record<string, number>> = {
+  invalid_request_error: 400,
+  authentication_error: 401,
+  billing_error: 402,
+  permission_error: 403,
+  not_found_error: 404,
+  conflict_error: 409,
+  request_too_large: 413,
+  rate_limit_error: 429,
+  api_error: 500,
+  overloaded_error: 529,
+};
+
+function claudeEffort(requested: unknown, candidate: string | undefined): string | undefined {
+  if (!candidate) return undefined;
+  return typeof requested === "string" && CLAUDE_EFFORTS.has(requested) ? requested : candidate;
+}
+
+function withEffort(anthropicRequest: unknown, effort: string | undefined): unknown {
+  if (!effort) return anthropicRequest;
+  const body = anthropicRequest as Record<string, unknown>;
+  return { ...body, output_config: { ...(body.output_config as object | undefined), effort } };
+}
+
+function streamFailure(error: StreamError): Failure & { status: number } {
+  const status = STREAM_ERROR_STATUS[error.type] ?? 500;
+  return {
+    status,
+    retryAfter: null,
+    usageLimit: status === 429 && /usage[ _]limit/i.test(error.message),
+    modelRefused: status === 429 && USAGE_CREDITS.test(error.message),
+  };
+}
+
+function observeClaude(router: Router): ClaudeRouting {
+  return { observe: (failure) => router.cooldowns.observe("anthropic", failure) };
+}
+
+async function claudeFailure(upstreamResponse: Response, model?: string): Promise<Failure> {
+  const text = await upstreamResponse.clone().text().catch(() => "");
+  const rejected = upstreamResponse.headers.get("anthropic-ratelimit-unified-status") === "rejected";
+  return {
+    status: upstreamResponse.status,
+    retryAfter: upstreamResponse.headers.get("retry-after"),
+    usageLimit: rejected || /usage[ _]limit/i.test(text),
+    modelRefused: upstreamResponse.status === 429 && !rejected && USAGE_CREDITS.test(text),
+    model,
+    accountLimit: rejected,
+  };
 }
 
 async function forwardOpenAiChatCompletion(
@@ -287,6 +392,7 @@ async function forwardOpenAiChatCompletion(
   options: ProxyServerOptions,
   http: HttpClient,
   accessToken: string,
+  routing: ClaudeRouting,
 ): Promise<void> {
   const anthropicRequest = toAnthropicMessagesRequest(openAiRequest);
   const headers = buildUpstreamHeaders(request.headers, accessToken);
@@ -298,31 +404,79 @@ async function forwardOpenAiChatCompletion(
       upstreamModel: MODEL_ALIASES[openAiRequest.model] ?? openAiRequest.model,
       stream: openAiRequest.stream === true,
       messages: openAiRequest.messages ?? openAiRequest.input,
+      ...(routing.profile ? { profile: routing.profile } : {}),
     },
     options,
   );
 
   let usage: TokenUsage;
   let answer = "";
-  try {
-    const upstreamResponse = await http.send(
+  const send = (body: unknown) =>
+    http.send(
       new Request(new URL("/v1/messages", options.upstream), {
         method: "POST",
         headers,
-        body: JSON.stringify(anthropicRequest),
+        body: JSON.stringify(body),
       }),
     );
+  try {
+    let upstreamResponse: Response;
+    try {
+      upstreamResponse = await send(withEffort(anthropicRequest, routing.effort));
+      if (routing.effort && upstreamResponse.status === 400 && /effort|output_config/.test(await upstreamResponse.clone().text().catch(() => ""))) {
+        options.logger.info(`route effort-dropped model=${openAiRequest.model}`);
+        upstreamResponse = await send(anthropicRequest);
+      }
+    } catch (error) {
+      if (routing.fallback?.takeOver({ status: null }, async () => writeError(response, 502, "api_error", "Upstream request failed."))) {
+        record.fail(error);
+        return;
+      }
+      throw error;
+    }
 
     if (!upstreamResponse.ok || !upstreamResponse.body) {
       record.fail(new Error(`Upstream answered ${upstreamResponse.status}`), upstreamResponse.status);
+      const failure = await claudeFailure(upstreamResponse, MODEL_ALIASES[openAiRequest.model] ?? openAiRequest.model);
+      routing.observe(failure);
+      if (routing.fallback?.takeOver(failure, () => pipeUpstream(response, upstreamResponse))) return;
       await pipeUpstream(response, upstreamResponse);
       return;
     }
 
     if (openAiRequest.stream) {
-      ({ usage, text: answer } = await writeOpenAiStream(response, upstreamResponse, openAiRequest.model));
+      const fallback = routing.fallback;
+      let streamed: Awaited<ReturnType<typeof writeOpenAiStream>>;
+      try {
+        streamed = await writeOpenAiStream(response, upstreamResponse, openAiRequest.model, fallback !== undefined);
+      } catch (error) {
+        if (fallback && !response.headersSent && fallback.takeOver({ status: null }, async () => writeError(response, 502, "api_error", "Upstream request failed."))) {
+          record.fail(error);
+          return;
+        }
+        throw error;
+      }
+      const streamError = streamed.error;
+      if (streamError) {
+        const failure = { ...streamFailure(streamError), model: MODEL_ALIASES[openAiRequest.model] ?? openAiRequest.model };
+        record.fail(new Error(`Upstream stream failed: ${streamError.type}`), failure.status);
+        routing.observe(failure);
+        const write = async () => writeError(response, failure.status, streamError.type, streamError.message);
+        if (!fallback?.takeOver(failure, write)) await write();
+        return;
+      }
+      ({ usage, text: answer } = streamed);
     } else {
-      const anthropic = (await upstreamResponse.json()) as AnthropicMessageResponse;
+      let anthropic: AnthropicMessageResponse;
+      try {
+        anthropic = (await upstreamResponse.json()) as AnthropicMessageResponse;
+      } catch (error) {
+        if (routing.fallback && !response.headersSent && routing.fallback.takeOver({ status: null }, async () => writeError(response, 502, "api_error", "Upstream request failed."))) {
+          record.fail(error);
+          return;
+        }
+        throw error;
+      }
       const completion = toOpenAiChatCompletion(anthropic, openAiRequest.model);
       writeJson(response, 200, completion);
       usage = toTokenUsage(anthropic.usage);
@@ -334,6 +488,160 @@ async function forwardOpenAiChatCompletion(
     throw error;
   }
   record.succeed(usage, answer);
+}
+
+async function forwardAuto(
+  chat: OpenAiChatCompletionRequest,
+  profileName: string,
+  request: IncomingMessage,
+  response: ServerResponse,
+  options: ProxyServerOptions,
+  http: HttpClient,
+  openAi: ForwardContext,
+  router: Router,
+): Promise<void> {
+  if (router.config.invalid) {
+    writeOpenAiError(response, 503, "api_error", ROUTER_INVALID);
+    return;
+  }
+  const profile = router.profile(profileName);
+  if (!profile) {
+    writeOpenAiError(response, 400, "invalid_request_error", `No profile named ${profileName}. GET /v1/models lists the auto/<profile> names.`);
+    return;
+  }
+  const project = extractProject(request.headers);
+  if (!router.reachable(project, profile)) {
+    writeOpenAiError(response, 503, "api_error", `No candidate of ${profileName} is allowed for project ${project}.`);
+    return;
+  }
+  const tier = await router.tier(profileName, profile, lastUserText(chat.messages ?? chat.input), askFor(request, options, http, openAi, router), project);
+  const skipped: string[] = [];
+  const cooling: number[] = [];
+  const last: { write: (() => Promise<void>) | null } = { write: null };
+
+  for (const candidate of router.list(profile, tier)) {
+    const { provider } = router.choose(candidate);
+    if (!router.allows(project, provider)) continue;
+    if (router.cooldowns.cooling(provider, candidate.model)) {
+      skipped.push(candidate.model);
+      cooling.push(router.cooldowns.remainingMs(provider, candidate.model));
+      continue;
+    }
+    let tookOver = false;
+    const fallback: Fallback = {
+      takeOver: (failure, writeLater) => {
+        if (!fallsBack(failure.status)) return false;
+        tookOver = true;
+        last.write = writeLater;
+        return true;
+      },
+    };
+    try {
+      await sendCandidate(chat, candidate, provider, profileName, fallback, request, response, options, http, openAi, router);
+    } finally {
+      if (!tookOver) router.logRoute(profileName, tier, candidate.model, skipped);
+    }
+    if (!tookOver) return;
+    skipped.push(candidate.model);
+  }
+
+  router.logRoute(profileName, tier, null, skipped);
+  if (last.write) {
+    await last.write();
+    return;
+  }
+  if (!cooling.length) {
+    writeOpenAiError(response, 503, "api_error", `No candidate of ${profileName} is allowed for project ${project}.`);
+    return;
+  }
+  const seconds = Math.max(1, Math.ceil(Math.min(...cooling) / 1000));
+  writeOpenAiError(response, 503, "api_error", `Every candidate of ${profileName} is in a cooldown.`, String(seconds));
+}
+
+async function sendCandidate(
+  chat: OpenAiChatCompletionRequest,
+  candidate: Candidate,
+  provider: Provider,
+  profile: string,
+  fallback: Fallback,
+  request: IncomingMessage,
+  response: ServerResponse,
+  options: ProxyServerOptions,
+  http: HttpClient,
+  openAi: ForwardContext,
+  router: Router,
+): Promise<void> {
+  if (provider === "openai") {
+    const routed = chat as unknown as ChatRequest;
+    const body: ChatRequest = {
+      ...routed,
+      model: candidate.model,
+      ...(candidate.effort && !routed.reasoning_effort ? { reasoning_effort: candidate.effort } : {}),
+    };
+    await forwardChat(body, request, response, { ...openAi, fallback, profile });
+    return;
+  }
+  const effort = claudeEffort(chat.reasoning_effort, candidate.effort);
+  const routing: ClaudeRouting = { ...observeClaude(router), fallback, profile, ...(effort ? { effort } : {}) };
+  let accessToken: string;
+  try {
+    accessToken = await options.tokens.getAccessToken();
+  } catch (error) {
+    if (error instanceof OAuthError && error.code === "login_required") {
+      routing.observe({ status: 401 });
+      const write = async () => writeError(response, 401, "authentication_error", error.message);
+      if (!fallback.takeOver({ status: 401 }, write)) await write();
+      return;
+    }
+    options.logger.error(describe(error));
+    const write = async () => writeError(response, 502, "api_error", "Upstream request failed.");
+    if (!fallback.takeOver({ status: null }, write)) await write();
+    return;
+  }
+  await forwardOpenAiChatCompletion({ ...chat, model: candidate.model }, request, response, options, http, accessToken, routing);
+}
+
+function askFor(request: IncomingMessage, options: ProxyServerOptions, http: HttpClient, openAi: ForwardContext, router: Router): Ask {
+  return async (model, chat, signal) => {
+    if (isOpenAiModel(model)) {
+      const translator = new ChatTranslator(model, { json: true, includeUsage: false });
+      try {
+        for await (const event of await openResponseStream(prepareChatRequest(chat).body, openAi, signal)) translator.accept(event);
+      } catch (error) {
+        if (error instanceof OpenAiFailure) openAi.observe?.({ status: error.status, retryAfter: error.retryAfter, usageLimit: isUsageLimit(error), model });
+        throw error;
+      }
+      return completionText(translator.completion());
+    }
+    let accessToken: string;
+    try {
+      accessToken = await options.tokens.getAccessToken();
+    } catch (error) {
+      if (error instanceof OAuthError && error.code === "login_required") router.cooldowns.observe("anthropic", { status: 401 });
+      throw error;
+    }
+    const headers = buildUpstreamHeaders(request.headers, accessToken);
+    headers.set("content-type", "application/json");
+    const upstreamResponse = await http.send(
+      new Request(new URL("/v1/messages", options.upstream), {
+        method: "POST",
+        headers,
+        body: JSON.stringify(toAnthropicMessagesRequest(chat as unknown as OpenAiChatCompletionRequest)),
+        signal,
+      }),
+    );
+    if (!upstreamResponse.ok) {
+      if (upstreamResponse.status === 429 || upstreamResponse.status === 401) router.cooldowns.observe("anthropic", await claudeFailure(upstreamResponse, model));
+      options.logger.info(`route classifier model=${model} status=${upstreamResponse.status}`);
+      throw new Error(`classifier answered ${upstreamResponse.status}`);
+    }
+    return completionText(toOpenAiChatCompletion((await upstreamResponse.json()) as AnthropicMessageResponse, model));
+  };
+}
+
+function completionText(completion: unknown): string {
+  const content = (completion as { choices?: { message?: { content?: unknown } }[] }).choices?.[0]?.message?.content;
+  return typeof content === "string" ? content : "";
 }
 
 /**
@@ -348,7 +656,9 @@ async function forwardModelList(
   options: ProxyServerOptions,
   http: HttpClient,
   openAi: ForwardContext,
+  router: Router,
 ): Promise<void> {
+  const profiles = router.profileNames().map((name) => ({ id: `auto/${name}`, object: "model", owned_by: "llm-proxy", display_name: `profile ${name}` }));
   const openAiModels = listOpenAiModels(openAi).catch((error: unknown): ModelEntry[] => {
     if (!(error instanceof OpenAiFailure && error.status === 401)) options.logger.warn(`OpenAI models unavailable: ${describe(error)}`);
     return [];
@@ -359,12 +669,12 @@ async function forwardModelList(
   if ("models" in claude) {
     writeJson(response, 200, {
       ...claude.models,
-      data: [...(claude.models.data ?? []), ...claudeAliases(), ...openAiEntries],
+      data: [...(claude.models.data ?? []), ...claudeAliases(), ...openAiEntries, ...profiles],
     });
   } else if (openAiEntries.length) {
     const reason = "refused" in claude ? `HTTP ${claude.refused.status}` : describe(claude.error);
     if (!isLoginRequired(claude)) options.logger.warn(`Claude models unavailable: ${reason}`);
-    writeJson(response, 200, { object: "list", data: openAiEntries });
+    writeJson(response, 200, { object: "list", data: [...openAiEntries, ...profiles] });
   } else if ("refused" in claude) {
     await pipeUpstream(response, claude.refused);
   } else if (isLoginRequired(claude)) {
@@ -484,13 +794,19 @@ function writeJson(
   response: ServerResponse,
   status: number,
   payload: unknown,
+  extra: Record<string, string> = {},
 ): void {
   const body = JSON.stringify(payload);
   response.writeHead(status, {
     "content-type": "application/json",
     "content-length": Buffer.byteLength(body),
+    ...extra,
   });
   response.end(body);
+}
+
+export function writeOpenAiError(response: ServerResponse, status: number, type: string, message: string, retryAfter?: string): void {
+  writeJson(response, status, { error: { message, type, code: null } }, retryAfter ? { "retry-after": retryAfter } : {});
 }
 
 function describe(error: unknown): string {

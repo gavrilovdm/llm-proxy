@@ -24,6 +24,7 @@ export function startCallRecord(
         at: Date.now(),
         project,
         model: info.model,
+        ...(info.profile ? { profile: info.profile } : {}),
         stream: info.stream,
         ...outcome,
         durationMs: Date.now() - startedAt,

@@ -37,6 +37,7 @@ import { loginToOpenAi, logoutFromOpenAi } from "./openai/login.js";
 import { FileOpenAiSessionStore } from "./openai/session-file.js";
 import { OpenAiTokenProvider } from "./openai/token-provider.js";
 import { requireSession } from "./startup.js";
+import { loadRouterConfig } from "./router/profiles.js";
 import { readOpenAiSession, statusReport } from "./status.js";
 
 /**
@@ -373,6 +374,7 @@ async function runProxy(
       upstream: config.upstream,
       logger: consoleLogger,
       usage: new FileUsageStore(join(BASE_DIR, "usage.jsonl")),
+      router: { config: await loadRouterConfig(join(BASE_DIR, "router.json"), consoleLogger) },
     },
     options.port ?? config.port,
     host,

@@ -135,6 +135,89 @@ Older `gpt-*` models stay in the list while OpenAI serves them. The list
 depends on your plan. Details:
 [models](https://developers.openai.com/api/docs/models).
 
+## Profiles and fallback
+
+From version 0.8.0 a client can ask for a task profile instead of a model:
+
+```json
+{ "model": "auto/review", "messages": [...] }
+```
+
+The proxy sends the request to the first candidate of the profile that is not
+in a cooldown, neither its model nor its subscription. When that candidate fails before the answer
+starts (a limit, a lost sign-in, a 5xx or a network error, also an error event
+of a Claude stream before its first content), the same request goes to the next
+one. A 400 goes straight back. Once the answer has started,
+the model never changes. A limit puts the model that hit it in a cooldown until
+its `Retry-After`, or for 60 minutes after a usage limit (the ChatGPT plan limits
+each model on its own); a Claude account limit and a lost sign-in (5 minutes)
+take the whole subscription out. A 403 or a Fable "usage credits" 429 only moves the request on.
+Explicit models and the `cpx*` aliases work as before and are sent
+even during a cooldown.
+
+| Profile | Candidates, in order | High tier |
+| --- | --- | --- |
+| `planning`, `review` | `claude-opus-5-6` medium, `gpt-6.3-astra` medium | the same at high effort |
+| `coding` | `gpt-6.2-sol` high, `claude-opus-5-6` low | `gpt-6.2-sol` high, `claude-opus-5-6` medium |
+| `research`, `verification` | `gpt-6.2-sol` medium, `claude-sonnet-5-6` medium | `gpt-6.2-sol` high, `claude-opus-5-6` medium |
+| `analysis` | `gpt-6.2-sol` medium, `claude-sonnet-5-6` medium | none |
+| `simple` | `claude-haiku-5-5`, `gpt-6-luna` | `claude-sonnet-5-6` medium, `gpt-6.2-sol` medium |
+| `classify` | `claude-haiku-5-5`, `gpt-6-luna` | none |
+
+The effort reaches GPT models as `reasoning_effort` and Claude models as
+`output_config.effort`; a `reasoning_effort` the client set takes its place. If
+the Claude session refuses the effort field, the request is sent again without
+it, and the log says `route effort-dropped model=…`.
+
+`~/.llm-proxy/router.json` replaces a profile or adds one; restart the proxy
+after editing it. If the file exists but is not valid, the log says so at start,
+and every `auto/…` request and `/v1/route` answers 503 until it is fixed;
+requests that name a model keep working:
+
+```json
+{
+  "classifier": "shadow",
+  "profiles": {
+    "extraction": { "candidates": [{ "model": "claude-haiku-5-5" }, { "model": "gpt-6-luna" }] }
+  }
+}
+```
+
+**The classifier** rates the last user message of an `auto` request (complexity
+and risk) with the `classify` profile. A high rating picks the profile's high
+tier; it never picks a lower one, and a failure or a 5-second timeout keeps the
+standard tier. `off` never calls it, `shadow` (the default) only logs
+`route-shadow profile=… would=…`, and `on` waits for it. Each rating is one
+Haiku or gpt-6-luna call on your subscription.
+
+**Agent runtimes** such as Codex and Claude Code cannot switch providers in the
+middle of a run, so they ask before it:
+
+```sh
+curl -s http://127.0.0.1:8787/v1/route -H "Authorization: Bearer <cpx_key>" \
+  -d '{"profile":"review","runtimes":["claude","codex"],"avoid_providers":[],"text":"optional, for the classifier"}'
+# {"provider":"anthropic","model":"claude-opus-5-6","effort":"medium","runtime":"claude","tier":"standard","decision_id":"..."}
+```
+
+A runtime that hit a limit reports it, and the next route skips that
+subscription:
+
+```sh
+curl -s http://127.0.0.1:8787/v1/route/report -H "Authorization: Bearer <cpx_key>" \
+  -d '{"provider":"anthropic","outcome":"usage-limit","reset_at":"2026-12-26T18:30:00Z"}'
+```
+
+With `"model": "<name>"` the report cools only that model; without it, the
+whole subscription.
+
+A project can be kept on some providers: `"projects": {"job-agent":
+{"providers": ["openai"]}}` in `router.json`. Its `auto` requests, its routes
+(the `project` field or the `x-cpx-project` header) and its classifier calls
+never use another provider; explicit models are not limited.
+
+Every routed request logs `route profile=… tier=… model=… skipped=…`, without
+prompt text. Cooldowns live in memory; a restart forgets them.
+
 ## ChatGPT plan
 
 Needs version >= 0.6.0 and a paid ChatGPT plan.
