@@ -29,7 +29,7 @@ Status: accepted
 - R4: `it("R4 never switches after the answer started")` (`tests/router.test.ts`): a stream that fails after its first chunk.
 - R5: `it("R5 a limit puts the subscription in a cooldown")` (`tests/router.test.ts`): `Retry-After`, a usage limit without it, another 429, a sign-in failure, a 429 on `/v1/responses` and on the passthrough, an explicit model during a cooldown, the end of a cooldown on a fake clock.
 - R6: `it("R6 answers when no candidate can take the request")` (`tests/router.test.ts`).
-- R7: `No permanent test: the existing tests of explicit models and tests/consumer-contracts.test.ts pass unchanged. Checked by: the Tests workflow on the PR.`
+- R7: No permanent test: the requirement is that existing tests stay as they are, so a new test would only repeat them. Checked by: the existing tests of explicit models and `tests/consumer-contracts.test.ts` passing unchanged in the Tests workflow on the PR.
 - R8: `it("R8 reads profiles from router.json and keeps the shipped ones on a bad file")` (`tests/router-config.test.ts`).
 - R9: `it("R9 lists the profiles as models")` (`tests/router.test.ts`).
 - R10: `it("R10 a high rating selects the high list")` (`tests/router-classifier.test.ts`): the text sent to the classifier, its limit, both kinds of high.
