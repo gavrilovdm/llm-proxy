@@ -3,6 +3,7 @@ import type { ServerResponse } from "node:http";
 import type { Ask } from "./classifier.js";
 import type { Provider } from "./cooldowns.js";
 import type { Router, Runtime } from "./router.js";
+import { isProjectName } from "../proxy/headers.js";
 
 const RUNTIMES: readonly Runtime[] = ["claude", "codex"];
 const PROVIDERS: readonly Provider[] = ["anthropic", "openai"];
@@ -33,9 +34,13 @@ export async function handleRoute(
     runtimes === null ||
     avoid === null ||
     (body.text !== undefined && typeof body.text !== "string") ||
-    (body.project !== undefined && typeof body.project !== "string")
+    (body.project !== undefined && (typeof body.project !== "string" || !isProjectName(body.project)))
   ) {
-    refuse(response, "runtimes, avoid_providers or text has a wrong value.");
+    refuse(response, "runtimes, avoid_providers, text or project has a wrong value.");
+    return;
+  }
+  if (router.config.invalid) {
+    write(response, 503, { error: { message: "~/.llm-proxy/router.json is not valid; fix it and restart the proxy.", type: "api_error", code: null } });
     return;
   }
   const profile = router.profile(body.profile);
@@ -45,6 +50,10 @@ export async function handleRoute(
   }
 
   const project = typeof body.project === "string" ? body.project : headerProject;
+  if (!router.reachable(project, profile)) {
+    write(response, 503, { error: { message: `No candidate of ${body.profile} is allowed for project ${project}.`, type: "api_error", code: null } });
+    return;
+  }
   const tier = await router.tier(body.profile, profile, typeof body.text === "string" ? body.text : null, ask, project);
   const skipped: string[] = [];
   const cooling: Provider[] = [];

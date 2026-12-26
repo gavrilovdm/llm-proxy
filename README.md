@@ -150,7 +150,8 @@ of a Claude stream before its first content), the same request goes to the next
 one. A 400 goes straight back. Once the answer has started,
 the model never changes. A limit puts the subscription in a cooldown until its
 `Retry-After`, or for 60 minutes after a usage limit; a lost sign-in for 5
-minutes. Explicit models and the `cpx*` aliases work as before and are sent
+minutes. A 403 or a Fable "usage credits" 429 only moves the request on.
+Explicit models and the `cpx*` aliases work as before and are sent
 even during a cooldown.
 
 | Profile | Candidates, in order | High tier |
@@ -168,7 +169,9 @@ the Claude session refuses the effort field, the request is sent again without
 it, and the log says `route effort-dropped model=…`.
 
 `~/.llm-proxy/router.json` replaces a profile or adds one; restart the proxy
-after editing it:
+after editing it. If the file exists but is not valid, the log says so at start,
+and every `auto/…` request and `/v1/route` answers 503 until it is fixed;
+requests that name a model keep working:
 
 ```json
 {

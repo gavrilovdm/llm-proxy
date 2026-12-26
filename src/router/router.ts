@@ -64,6 +64,10 @@ export class Router {
     return !limited || limited.providers.includes(provider);
   }
 
+  reachable(project: string, profile: Profile): boolean {
+    return [...profile.candidates, ...(profile.high ?? [])].some((candidate) => this.allows(project, providerOf(candidate.model)));
+  }
+
   profileNames(): string[] {
     return Object.keys(this.config.profiles);
   }
@@ -79,7 +83,7 @@ export class Router {
 
   async tier(profileName: string, profile: Profile, text: string | null, ask: Ask, project: string): Promise<Tier> {
     const mode = this.config.classifier;
-    if (mode === "off" || text === null || !profile.high?.length) return "standard";
+    if (mode === "off" || text === null || profileName === CLASSIFY_PROFILE || !profile.high?.length) return "standard";
     if (mode === "shadow") {
       void this.rating(text, ask, project).then((rating) =>
         this.logger.info(`route-shadow profile=${profileName} would=${tierOf(rating)}`),

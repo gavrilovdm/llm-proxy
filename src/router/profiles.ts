@@ -18,6 +18,7 @@ export interface RouterConfig {
   classifier: ClassifierMode;
   profiles: Readonly<Record<string, Profile>>;
   projects?: Readonly<Record<string, { providers: Provider[] }>>;
+  invalid?: boolean;
 }
 
 const opus = (effort: string): Candidate => ({ model: "claude-opus-5-6", effort });
@@ -42,6 +43,8 @@ export const SHIPPED_PROFILES: Readonly<Record<string, Profile>> = {
 
 export const DEFAULT_ROUTER_CONFIG: RouterConfig = { classifier: "shadow", profiles: SHIPPED_PROFILES };
 
+export const INVALID_ROUTER_CONFIG: RouterConfig = { ...DEFAULT_ROUTER_CONFIG, invalid: true };
+
 const MODES: readonly ClassifierMode[] = ["off", "shadow", "on"];
 const PROVIDERS: readonly Provider[] = ["anthropic", "openai"];
 
@@ -51,14 +54,14 @@ export async function loadRouterConfig(path: string, logger: Logger): Promise<Ro
     text = await readFile(path, "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return DEFAULT_ROUTER_CONFIG;
-    logger.warn(`router: ${path} could not be read, using the shipped profiles`);
-    return DEFAULT_ROUTER_CONFIG;
+    logger.warn(`router: ${path} could not be read, auto requests and routes are refused until it is fixed`);
+    return INVALID_ROUTER_CONFIG;
   }
   try {
     return parseRouterConfig(JSON.parse(text));
   } catch (error) {
-    logger.warn(`router: ${path} is not valid (${error instanceof Error ? error.message : String(error)}), using the shipped profiles`);
-    return DEFAULT_ROUTER_CONFIG;
+    logger.warn(`router: ${path} is not valid (${error instanceof Error ? error.message : String(error)}), auto requests and routes are refused until it is fixed`);
+    return INVALID_ROUTER_CONFIG;
   }
 }
 

@@ -10,6 +10,7 @@ export interface Failure {
   status: number | null;
   retryAfter?: string | null;
   usageLimit?: boolean;
+  modelRefused?: boolean;
 }
 
 export class Cooldowns {
@@ -18,6 +19,7 @@ export class Cooldowns {
   constructor(private readonly clock: Clock) {}
 
   observe(provider: Provider, failure: Failure): void {
+    if (failure.modelRefused) return;
     if (failure.status === 429) {
       const fallback = failure.usageLimit ? USAGE_LIMIT_MS : RATE_LIMIT_MS;
       this.hold(provider, this.clock.now() + (retryAfterMs(failure.retryAfter, this.clock.now()) ?? fallback));

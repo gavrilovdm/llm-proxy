@@ -326,6 +326,10 @@ interface ClaudeRouting {
   effort?: string;
 }
 
+const USAGE_CREDITS = /usage credits/i;
+
+const ROUTER_INVALID = "~/.llm-proxy/router.json is not valid; fix it and restart the proxy.";
+
 const CLAUDE_EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
 
 const STREAM_ERROR_STATUS: Readonly<Record<string, number>> = {
@@ -351,7 +355,12 @@ function withEffort(anthropicRequest: unknown, effort: string | undefined): unkn
 
 function streamFailure(error: StreamError): Failure & { status: number } {
   const status = STREAM_ERROR_STATUS[error.type] ?? 500;
-  return { status, retryAfter: null, usageLimit: status === 429 && /usage[ _]limit/i.test(error.message) };
+  return {
+    status,
+    retryAfter: null,
+    usageLimit: status === 429 && /usage[ _]limit/i.test(error.message),
+    modelRefused: status === 429 && USAGE_CREDITS.test(error.message),
+  };
 }
 
 function observeClaude(router: Router): ClaudeRouting {
@@ -365,6 +374,7 @@ async function claudeFailure(upstreamResponse: Response): Promise<Failure> {
     status: upstreamResponse.status,
     retryAfter: upstreamResponse.headers.get("retry-after"),
     usageLimit: rejected || /usage[ _]limit/i.test(text),
+    modelRefused: upstreamResponse.status === 429 && USAGE_CREDITS.test(text),
   };
 }
 
@@ -474,12 +484,20 @@ async function forwardAuto(
   openAi: ForwardContext,
   router: Router,
 ): Promise<void> {
+  if (router.config.invalid) {
+    writeOpenAiError(response, 503, "api_error", ROUTER_INVALID);
+    return;
+  }
   const profile = router.profile(profileName);
   if (!profile) {
     writeOpenAiError(response, 400, "invalid_request_error", `No profile named ${profileName}. GET /v1/models lists the auto/<profile> names.`);
     return;
   }
   const project = extractProject(request.headers);
+  if (!router.reachable(project, profile)) {
+    writeOpenAiError(response, 503, "api_error", `No candidate of ${profileName} is allowed for project ${project}.`);
+    return;
+  }
   const tier = await router.tier(profileName, profile, lastUserText(chat.messages ?? chat.input), askFor(request, options, http, openAi, router), project);
   const skipped: string[] = [];
   const cooling: Provider[] = [];

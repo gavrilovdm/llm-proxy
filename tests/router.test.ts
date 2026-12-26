@@ -192,6 +192,38 @@ describe("auto requests", () => {
     expect(cooling.status).toBe(503);
     expect(cooling.headers.get("retry-after")).toBe("30");
     expect(limited.http.requests).toHaveLength(2);
+
+    const mixed = await startProxy({
+      router: { config: twoWay, clock },
+      handler: (request) =>
+        request.url === ANTHROPIC_MESSAGES
+          ? new Response("{}", { status: 429, headers: { "retry-after": "300" } })
+          : jsonResponse({ error: { type: "server_error", message: "down" } }, 502),
+    });
+    expect((await mixed.chat(ask("duo"))).status).toBe(502);
+    mixed.http.requests.length = 0;
+    const halfCooling = await mixed.chat(ask("duo"));
+    expect(halfCooling.status).toBe(502);
+    expect(mixed.http.requests.map((request) => request.url)).toEqual([RESPONSES_URL]);
+  });
+
+  it("R5 a refused model or permission does not cool the subscription", async () => {
+    const refusals = [
+      () => jsonResponse({ type: "error", error: { type: "rate_limit_error", message: "Usage credits are required" } }, 429),
+      () => jsonResponse({ type: "error", error: { type: "permission_error", message: "no access to this model" } }, 403),
+    ];
+    for (const refuse of refusals) {
+      const proxy = await startProxy({
+        router: { config: twoWay },
+        handler: (request) => (request.url === ANTHROPIC_MESSAGES ? refuse() : openAiText("fallback")),
+      });
+      const response = await proxy.chat(ask("duo"));
+      expect((await response.json()).choices[0].message.content).toBe("fallback");
+      proxy.http.requests.length = 0;
+      await proxy.chat(ask("duo"));
+      expect(proxy.http.requests.map((request) => request.url)).toEqual([ANTHROPIC_MESSAGES, RESPONSES_URL]);
+      await closeProxies();
+    }
   });
 
   it("R7 explicit models and aliases keep their upstream", async () => {

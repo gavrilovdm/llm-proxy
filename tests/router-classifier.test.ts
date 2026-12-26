@@ -125,5 +125,21 @@ describe("the classifier", () => {
     expect(off.answeredBy).toEqual(["claude-sonnet-5-6"]);
 
     expect(parseRouterConfig({}).classifier).toBe("shadow");
+    await closeProxies();
+
+    const selfRated = await startProxy({
+      router: {
+        config: parseRouterConfig({
+          classifier: "on",
+          profiles: { classify: { candidates: [{ model: "claude-haiku-5-5" }], high: [{ model: "claude-opus-5-6" }] } },
+        }),
+        wait: never,
+      },
+      handler: () => claudeMessage("plain"),
+    });
+    await selfRated.chat({ model: "auto/classify", messages: [{ role: "user", content: "rate this" }] });
+    const sent = await Promise.all(selfRated.http.requests.map(sentBody));
+    expect(sent.map((body) => body.model)).toEqual(["claude-haiku-5-5"]);
+    expect(sent.some(isClassifierCall)).toBe(false);
   });
 });

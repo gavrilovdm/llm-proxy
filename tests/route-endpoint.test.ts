@@ -47,7 +47,7 @@ describe("/v1/route", () => {
     expect(none.headers.get("retry-after")).toBe("600");
     expect((await route({ profile: "review", runtimes: ["codex"], avoid_providers: ["openai"] })).status).toBe(503);
 
-    for (const bad of [{}, { profile: "nope" }, { profile: "review", runtimes: ["cursor"] }, { profile: "review", avoid_providers: "openai" }, { profile: "review", text: 3 }]) {
+    for (const bad of [{}, { profile: "nope" }, { profile: "review", runtimes: ["cursor"] }, { profile: "review", avoid_providers: "openai" }, { profile: "review", text: 3 }, { profile: "review", project: "two words" }, { profile: "review", project: "" }]) {
       expect((await route(bad)).status).toBe(400);
     }
     const noKey = await proxy.send("/v1/route", { profile: "review" }, { headers: { "content-type": "application/json" } });
@@ -75,6 +75,13 @@ describe("/v1/route", () => {
     expect((await report({ provider: "anthropic", outcome: "signed-out" })).status).toBe(204);
     expect(await model()).toBe("gpt-6.3-astra");
     clock.advance(5 * 60_000 + 1);
+    expect(await model()).toBe("claude-opus-5-6");
+
+    expect((await report({ provider: "anthropic", outcome: "usage-limit", reset_at: new Date(clock.now() - 60_000).toISOString() })).status).toBe(204);
+    expect(await model()).toBe("claude-opus-5-6");
+    expect((await report({ provider: "anthropic", outcome: "usage-limit", reset_at: (clock.now() + 45_000) / 1000 })).status).toBe(204);
+    expect(await model()).toBe("gpt-6.3-astra");
+    clock.advance(46_000);
     expect(await model()).toBe("claude-opus-5-6");
 
     for (const bad of [{}, { provider: "deepseek", outcome: "usage-limit" }, { provider: "openai", outcome: "tired" }, { provider: "openai", outcome: "usage-limit", reset_at: "soon" }]) {

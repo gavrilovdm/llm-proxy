@@ -60,6 +60,10 @@ const TRACE_CONTEXT = new Set(["traceparent", "tracestate", "baggage"]);
 /** Short names only: the value lands in a log line and must not forge another. */
 const PROJECT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
+export function isProjectName(value: string): boolean {
+  return PROJECT_NAME.test(value);
+}
+
 export function extractProject(headers: IncomingHttpHeaders): string {
   const value = first(headers[PROJECT_HEADER])?.trim();
   return value && PROJECT_NAME.test(value) ? value : "unknown";
