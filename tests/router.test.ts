@@ -1,0 +1,221 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { closeProxies, startProxy } from "./support/openai-proxy.js";
+import { completed, created, sse, textEvents } from "./support/openai.js";
+import { fakeClock, jsonResponse } from "./support/stubs.js";
+import { ANTHROPIC_MESSAGES, claudeMessage, openAiText, sentBody } from "./support/router.js";
+import { parseRouterConfig } from "../src/router/profiles.js";
+import { RESPONSES_URL } from "./support/openai-proxy.js";
+
+afterEach(closeProxies);
+
+const quiet = { classifier: "off" as const };
+
+function config(profiles: Record<string, unknown>) {
+  return parseRouterConfig({ ...quiet, profiles });
+}
+
+const twoWay = config({
+  duo: { candidates: [{ model: "claude-opus-5-6", effort: "medium" }, { model: "gpt-6.3-astra", effort: "high" }] },
+  reverse: { candidates: [{ model: "gpt-6.2-sol", effort: "high" }, { model: "claude-sonnet-5-6" }] },
+});
+
+const ask = (profile: string, extra: Record<string, unknown> = {}) => ({
+  model: `auto/${profile}`,
+  messages: [{ role: "user", content: "ping" }],
+  ...extra,
+});
+
+describe("auto requests", () => {
+  it("R1 sends an auto request to the first available candidate", async () => {
+    const proxy = await startProxy({
+      router: { config: twoWay },
+      handler: (request) => (request.url === ANTHROPIC_MESSAGES ? claudeMessage("from claude") : openAiText("from gpt")),
+    });
+    const toClaude = await proxy.chat(ask("duo", { temperature: 0.2 }));
+    expect(toClaude.status).toBe(200);
+    expect((await toClaude.json()).choices[0].message.content).toBe("from claude");
+    const claudeBody = await sentBody(proxy.http.requests[0]!);
+    expect(proxy.http.requests[0]!.url).toBe(ANTHROPIC_MESSAGES);
+    expect(claudeBody.model).toBe("claude-opus-5-6");
+
+    const toGpt = await proxy.chat(ask("reverse"));
+    expect((await toGpt.json()).choices[0].message.content).toBe("from gpt");
+    const gptRequest = proxy.http.requests[1]!;
+    expect(gptRequest.url).toBe(RESPONSES_URL);
+    const gptBody = await sentBody(gptRequest);
+    expect(gptBody.model).toBe("gpt-6.2-sol");
+    expect(gptBody.reasoning).toEqual({ effort: "high" });
+
+    await proxy.chat(ask("reverse", { reasoning_effort: "low" }));
+    expect((await sentBody(proxy.http.requests[2]!)).reasoning).toEqual({ effort: "low" });
+  });
+
+  it("R2 refuses an unknown profile", async () => {
+    const proxy = await startProxy({ router: { config: twoWay } });
+    const response = await proxy.chat(ask("nope"));
+    expect(response.status).toBe(400);
+    expect((await response.json()).error.type).toBe("invalid_request_error");
+    expect(proxy.http.requests).toHaveLength(0);
+  });
+
+  it("R3 tries the next candidate on a failure before the answer", async () => {
+    const failures: (() => Response | Promise<Response>)[] = [
+      () => jsonResponse({ type: "error", error: { type: "rate_limit_error", message: "slow down" } }, 429),
+      () => jsonResponse({ type: "error", error: { type: "authentication_error", message: "no" } }, 401),
+      () => jsonResponse({ type: "error", error: { type: "overloaded_error", message: "busy" } }, 503),
+      () => Promise.reject(new TypeError("fetch failed")),
+    ];
+    for (const fail of failures) {
+      const proxy = await startProxy({
+        router: { config: twoWay },
+        handler: (request) => (request.url === ANTHROPIC_MESSAGES ? fail() : openAiText("fallback")),
+      });
+      const response = await proxy.chat(ask("duo"));
+      expect(response.status).toBe(200);
+      expect((await response.json()).choices[0].message.content).toBe("fallback");
+      expect((await sentBody(proxy.http.requests[1]!)).model).toBe("gpt-6.3-astra");
+      await closeProxies();
+    }
+
+    const refused = await startProxy({
+      router: { config: twoWay },
+      handler: () => jsonResponse({ type: "error", error: { type: "invalid_request_error", message: "bad" } }, 400),
+    });
+    const response = await refused.chat(ask("duo"));
+    expect(response.status).toBe(400);
+    expect(refused.http.requests).toHaveLength(1);
+  });
+
+  it("R4 never switches after the answer started", async () => {
+    const proxy = await startProxy({
+      router: { config: twoWay },
+      handler: (request) =>
+        request.url === RESPONSES_URL
+          ? sse([created, ...textEvents(["half"]), { type: "response.failed", response: { error: { code: "server_error", message: "boom" } } }])
+          : claudeMessage("never"),
+    });
+    const response = await proxy.chat(ask("reverse", { stream: true }));
+    expect(response.status).toBe(200);
+    const text = await response.text();
+    expect(text).toContain("half");
+    expect(text).not.toContain("never");
+    expect(proxy.http.requests).toHaveLength(1);
+  });
+
+  it("R5 a limit puts the subscription in a cooldown", async () => {
+    const clock = fakeClock();
+    let claudeAnswer: () => Response = () =>
+      new Response(JSON.stringify({ type: "error", error: { type: "rate_limit_error", message: "x" } }), {
+        status: 429,
+        headers: { "retry-after": "120" },
+      });
+    let openAiAnswer: () => Response = () => openAiText("gpt");
+    const proxy = await startProxy({
+      router: { config: twoWay, clock },
+      handler: (request) => (request.url === ANTHROPIC_MESSAGES ? claudeAnswer() : openAiAnswer()),
+    });
+    await proxy.chat(ask("duo"));
+    expect(proxy.http.requests.map((r) => r.url)).toEqual([ANTHROPIC_MESSAGES, RESPONSES_URL]);
+    await proxy.chat(ask("duo"));
+    expect(proxy.http.requests.at(-1)!.url).toBe(RESPONSES_URL);
+    expect(proxy.http.requests).toHaveLength(3);
+
+    claudeAnswer = () => claudeMessage("explicit");
+    const explicit = await proxy.chat({ model: "claude-opus-5-6", messages: [{ role: "user", content: "x" }] });
+    expect((await explicit.json()).choices[0].message.content).toBe("explicit");
+
+    clock.advance(121_000);
+    await proxy.chat(ask("duo"));
+    expect(proxy.http.requests.at(-1)!.url).toBe(ANTHROPIC_MESSAGES);
+
+    const usage = () => jsonResponse({ type: "error", error: { type: "rate_limit_error", message: "You have reached your usage limit." } }, 429);
+    claudeAnswer = usage;
+    await proxy.chat(ask("duo"));
+    clock.advance(59 * 60_000);
+    const before = proxy.http.requests.length;
+    await proxy.chat(ask("duo"));
+    expect(proxy.http.requests.slice(before).map((r) => r.url)).toEqual([RESPONSES_URL]);
+    clock.advance(2 * 60_000);
+
+    claudeAnswer = () => jsonResponse({ type: "error", error: { type: "rate_limit_error", message: "busy" } }, 429);
+    await proxy.chat(ask("duo"));
+    clock.advance(61_000);
+    claudeAnswer = () => claudeMessage("back");
+    expect((await (await proxy.chat(ask("duo"))).json()).choices[0].message.content).toBe("back");
+
+    claudeAnswer = () => jsonResponse({ type: "error", error: { type: "authentication_error", message: "x" } }, 401);
+    await proxy.chat(ask("duo"));
+    clock.advance(4 * 60_000);
+    const signedOut = proxy.http.requests.length;
+    await proxy.chat(ask("duo"));
+    expect(proxy.http.requests.slice(signedOut).map((r) => r.url)).toEqual([RESPONSES_URL]);
+    clock.advance(2 * 60_000);
+
+    openAiAnswer = () => jsonResponse({ error: { type: "usage_limit_reached", code: "usage_limit_reached", message: "limit" } }, 429);
+    expect((await proxy.send("/v1/responses", { model: "gpt-6.2-sol", input: "x" })).status).toBe(429);
+    claudeAnswer = () => claudeMessage("claude while gpt cools");
+    const onReverse = proxy.http.requests.length;
+    await proxy.chat(ask("reverse"));
+    expect(proxy.http.requests.slice(onReverse).map((r) => r.url)).toEqual([ANTHROPIC_MESSAGES]);
+
+    clock.advance(61 * 60_000);
+    claudeAnswer = () => jsonResponse({ type: "error", error: { type: "rate_limit_error", message: "x" } }, 429);
+    expect((await proxy.send("/v1/messages", { model: "claude-opus-5-6", messages: [] })).status).toBe(429);
+    openAiAnswer = () => openAiText("gpt again");
+    const afterPassthrough = proxy.http.requests.length;
+    await proxy.chat(ask("duo"));
+    expect(proxy.http.requests.slice(afterPassthrough).map((r) => r.url)).toEqual([RESPONSES_URL]);
+  });
+
+  it("R6 answers when no candidate can take the request", async () => {
+    const clock = fakeClock();
+    const proxy = await startProxy({
+      router: { config: twoWay, clock },
+      handler: (request) =>
+        request.url === ANTHROPIC_MESSAGES
+          ? jsonResponse({ type: "error", error: { type: "overloaded_error", message: "busy" } }, 529)
+          : jsonResponse({ error: { type: "server_error", message: "down" } }, 502),
+    });
+    const failed = await proxy.chat(ask("duo"));
+    expect(failed.status).toBe(502);
+    expect(proxy.http.requests).toHaveLength(2);
+
+    const limited = await startProxy({
+      router: { config: twoWay, clock },
+      handler: (request) =>
+        request.url === ANTHROPIC_MESSAGES
+          ? new Response("{}", { status: 429, headers: { "retry-after": "30" } })
+          : new Response("{}", { status: 429, headers: { "retry-after": "90" } }),
+    });
+    await limited.chat(ask("duo"));
+    const cooling = await limited.chat(ask("duo"));
+    expect(cooling.status).toBe(503);
+    expect(cooling.headers.get("retry-after")).toBe("30");
+    expect(limited.http.requests).toHaveLength(2);
+  });
+
+  it("R9 lists the profiles as models", async () => {
+    const proxy = await startProxy({
+      handler: (request) =>
+        request.url.startsWith("https://api.openai.com") ? jsonResponse({ models: [] }) : jsonResponse({ data: [] }),
+    });
+    const ids = (await (await proxy.send("/v1/models")).json()).data.map((model: { id: string }) => model.id);
+    expect(ids).toEqual(expect.arrayContaining(["auto/review", "auto/coding", "auto/simple", "auto/classify"]));
+  });
+
+  it("R15 logs the route without prompt text", async () => {
+    const proxy = await startProxy({
+      router: { config: twoWay },
+      handler: (request) =>
+        request.url === ANTHROPIC_MESSAGES
+          ? jsonResponse({ type: "error", error: { type: "overloaded_error", message: "busy" } }, 503)
+          : openAiText("ok"),
+    });
+    await proxy.chat({ model: "auto/duo", messages: [{ role: "user", content: "secret prompt" }] });
+    const route = proxy.lines.filter((line) => line.startsWith("route "));
+    expect(route).toEqual(["route profile=duo tier=standard model=gpt-6.3-astra skipped=claude-opus-5-6"]);
+    expect(proxy.lines.join("\n")).not.toContain("secret prompt");
+    expect(proxy.records.map((record) => record.profile)).toEqual(["duo", "duo"]);
+    expect(proxy.lines.some((line) => /^usage project=job-agent model=gpt-6\.3-astra in=/.test(line))).toBe(true);
+  });
+});

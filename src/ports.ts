@@ -107,6 +107,7 @@ export interface UsageRecord {
   at: number;
   project: string;
   model: string;
+  profile?: string;
   stream: boolean;
   ok: boolean;
   /** Upstream status or error name when `ok` is false. */

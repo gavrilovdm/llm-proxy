@@ -32,6 +32,7 @@ export interface ChatCallInfo {
   stream: boolean;
   /** The request's messages, recorded only when content capture is on. */
   messages?: unknown;
+  profile?: string;
 }
 
 /**

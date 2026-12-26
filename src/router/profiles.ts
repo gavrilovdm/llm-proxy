@@ -1,0 +1,94 @@
+import { readFile } from "node:fs/promises";
+import type { Logger } from "../ports.js";
+
+export type ClassifierMode = "off" | "shadow" | "on";
+
+export interface Candidate {
+  model: string;
+  effort?: string;
+}
+
+export interface Profile {
+  candidates: Candidate[];
+  high?: Candidate[];
+}
+
+export interface RouterConfig {
+  classifier: ClassifierMode;
+  profiles: Readonly<Record<string, Profile>>;
+}
+
+const opus = (effort: string): Candidate => ({ model: "claude-opus-5-6", effort });
+const astra = (effort: string): Candidate => ({ model: "gpt-6.3-astra", effort });
+const sol = (effort: string): Candidate => ({ model: "gpt-6.2-sol", effort });
+const sonnet = (effort: string): Candidate => ({ model: "claude-sonnet-5-6", effort });
+const haiku: Candidate = { model: "claude-haiku-5-5" };
+const luna: Candidate = { model: "gpt-6-luna" };
+
+export const CLASSIFY_PROFILE = "classify";
+
+export const SHIPPED_PROFILES: Readonly<Record<string, Profile>> = {
+  planning: { candidates: [opus("medium"), astra("medium")], high: [opus("high"), astra("high")] },
+  review: { candidates: [opus("medium"), astra("medium")], high: [opus("high"), astra("high")] },
+  coding: { candidates: [sol("high"), opus("low")], high: [sol("high"), opus("medium")] },
+  research: { candidates: [sol("medium"), sonnet("medium")], high: [sol("high"), opus("medium")] },
+  verification: { candidates: [sol("medium"), sonnet("medium")], high: [sol("high"), opus("medium")] },
+  analysis: { candidates: [sol("medium"), sonnet("medium")] },
+  simple: { candidates: [haiku, luna], high: [sonnet("medium"), sol("medium")] },
+  [CLASSIFY_PROFILE]: { candidates: [haiku, luna] },
+};
+
+export const DEFAULT_ROUTER_CONFIG: RouterConfig = { classifier: "shadow", profiles: SHIPPED_PROFILES };
+
+const MODES: readonly ClassifierMode[] = ["off", "shadow", "on"];
+
+export async function loadRouterConfig(path: string, logger: Logger): Promise<RouterConfig> {
+  let text: string;
+  try {
+    text = await readFile(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return DEFAULT_ROUTER_CONFIG;
+    logger.warn(`router: ${path} could not be read, using the shipped profiles`);
+    return DEFAULT_ROUTER_CONFIG;
+  }
+  try {
+    return parseRouterConfig(JSON.parse(text));
+  } catch (error) {
+    logger.warn(`router: ${path} is not valid (${error instanceof Error ? error.message : String(error)}), using the shipped profiles`);
+    return DEFAULT_ROUTER_CONFIG;
+  }
+}
+
+export function parseRouterConfig(value: unknown): RouterConfig {
+  if (!isObject(value)) throw new Error("the file must hold a JSON object");
+  const classifier = value.classifier ?? DEFAULT_ROUTER_CONFIG.classifier;
+  if (!MODES.includes(classifier as ClassifierMode)) throw new Error("classifier must be off, shadow or on");
+  const profiles: Record<string, Profile> = { ...SHIPPED_PROFILES };
+  if (value.profiles !== undefined) {
+    if (!isObject(value.profiles)) throw new Error("profiles must be an object");
+    for (const [name, profile] of Object.entries(value.profiles)) profiles[name] = parseProfile(name, profile);
+  }
+  return { classifier: classifier as ClassifierMode, profiles };
+}
+
+function parseProfile(name: string, value: unknown): Profile {
+  if (!isObject(value)) throw new Error(`profile ${name} must be an object`);
+  const candidates = parseCandidates(`${name}.candidates`, value.candidates);
+  if (!candidates.length) throw new Error(`profile ${name} needs at least one candidate`);
+  return value.high === undefined ? { candidates } : { candidates, high: parseCandidates(`${name}.high`, value.high) };
+}
+
+function parseCandidates(where: string, value: unknown): Candidate[] {
+  if (!Array.isArray(value)) throw new Error(`${where} must be a list`);
+  return value.map((entry, index) => {
+    if (!isObject(entry) || typeof entry.model !== "string" || !entry.model) {
+      throw new Error(`${where}[${index}] needs a model`);
+    }
+    if (entry.effort !== undefined && typeof entry.effort !== "string") throw new Error(`${where}[${index}].effort must be text`);
+    return entry.effort === undefined ? { model: entry.model } : { model: entry.model, effort: entry.effort };
+  });
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
