@@ -27,11 +27,11 @@ Spec: [spec.md](spec.md)
 
 ## Tests that prove it
 
-- `tests/router.test.ts` → R1, R2, R3, R4, R5, R6, R9, R15
+- `tests/router.test.ts` → R1, R2, R3, R4, R5, R6, R7, R9, R15
 - `tests/router-config.test.ts` → R8
 - `tests/router-classifier.test.ts` → R10, R11, R12
 - `tests/route-endpoint.test.ts` → R13, R14
-- R7: no permanent test of its own; the existing suite and `tests/consumer-contracts.test.ts` pass unchanged
+- `tests/consumer-contracts.test.ts` passes unchanged (R7)
 
 ## Riskiest step
 

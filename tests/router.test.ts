@@ -194,6 +194,26 @@ describe("auto requests", () => {
     expect(limited.http.requests).toHaveLength(2);
   });
 
+  it("R7 explicit models and aliases keep their upstream", async () => {
+    const proxy = await startProxy({
+      router: { config: twoWay },
+      handler: (request) => (request.url === ANTHROPIC_MESSAGES ? claudeMessage("c") : openAiText("g")),
+    });
+    const cases: [string, string, string][] = [
+      ["claude-sonnet-5-6", ANTHROPIC_MESSAGES, "claude-sonnet-5-6"],
+      ["cpxopus", ANTHROPIC_MESSAGES, "claude-opus-5"],
+      ["gpt-6.2-sol", RESPONSES_URL, "gpt-6.2-sol"],
+      ["cpxluna", RESPONSES_URL, "gpt-6-luna"],
+    ];
+    for (const [model, url, upstream] of cases) {
+      expect((await proxy.chat({ model, messages: [{ role: "user", content: "x" }] })).status).toBe(200);
+      const request = proxy.http.requests.at(-1)!;
+      expect(request.url).toBe(url);
+      expect((await sentBody(request)).model).toBe(upstream);
+    }
+    expect(proxy.lines.some((line) => line.startsWith("route "))).toBe(false);
+  });
+
   it("R9 lists the profiles as models", async () => {
     const proxy = await startProxy({
       handler: (request) =>
