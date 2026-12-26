@@ -21,6 +21,8 @@ Status: accepted
 14. R14: `POST /v1/route/report` with the proxy key takes `{provider, outcome, reset_at?}`, where `outcome` is `usage-limit` or `signed-out`, puts that subscription in the cooldown of R5 (`reset_at` in place of `Retry-After`) and answers 204. A wrong body gets 400.
 15. R15: Every routed request and every `/v1/route` answer logs one line `route profile=<p> tier=<t> model=<m> skipped=<list>` with no prompt text, and the usage journal entry of an `auto` call carries its profile. The `usage project=… model=… in=… out=…` line keeps its format.
 16. R16: `router.json` can limit a project to a list of providers (`projects: {<name>: {providers: [...]}}`). The project of an `auto` request is its `x-cpx-project` header, and of a `/v1/route` request its `project` field, else that header. For such a project an `auto` request, a `/v1/route` answer and the classifier never use a candidate of a provider outside the list. When the list leaves no candidate, the client gets 503 with no `Retry-After`. Explicit model names are not limited.
+17. R17: For an `auto` request with `stream: true` sent to a Claude candidate, the proxy writes nothing to the client until the first content of the answer (text, a tool call or the end of the message). An `error` event of the stream before it is a failure of that candidate: `rate_limit_error` counts as 429, `authentication_error` as 401, `permission_error` as 403, `overloaded_error` as 529, `api_error` and an unknown type as 500, `not_found_error` as 404, `request_too_large` as 413, and `invalid_request_error` as 400. A cut of the stream before the first content counts as a network error. It then goes through R3, R5 and R6 like a failed status; the client that gets it gets that status and the error's text. Requests that name a model keep today's stream.
+18. R18: A Claude candidate with an effort is sent with `output_config.effort` set to it; a client's own `reasoning_effort` takes its place when it is `low`, `medium`, `high`, `xhigh` or `max`. When the upstream answers 400 and its error names `effort` or `output_config`, the same request is sent once more to the same candidate without the effort, and the log says `route effort-dropped model=<m>`.
 
 ## Acceptance criteria
 
@@ -40,6 +42,8 @@ Status: accepted
 - R14: `it("R14 takes a limit reported by a runtime")` (`tests/route-endpoint.test.ts`).
 - R15: `it("R15 logs the route without prompt text")` (`tests/router.test.ts`).
 - R16: `it("R16 a project stays on its providers")` (`tests/router.test.ts`): an `auto` request, a `/v1/route` answer with the field and with the header, the classifier, no candidate left, an explicit model.
+- R17: `it("R17 an error in a Claude stream before content falls back")` (`tests/router-stream.test.ts`): an `overloaded_error` and a `rate_limit_error` before content go to the next candidate (the second one also cools Anthropic), nothing of the first answer reaches the client, an `invalid_request_error` goes back as 400, the last candidate's error reaches the client with its status, an error after the first content ends the answer as today, an explicit model's stream is unchanged; `it("R17 a network failure inside a held Claude stream falls back")`.
+- R18: `it("R18 a Claude candidate gets the profile's effort")` (`tests/router-stream.test.ts`): `output_config.effort` from the candidate, the client's `reasoning_effort` in its place, an unknown client value ignored, no field for a candidate without effort or for an explicit model, one resend without the effort on a 400 that names it, no resend on another 400.
 
 ## Tests this change rewrites
 
@@ -57,6 +61,8 @@ A new folder `src/router/`:
 
 The two existing call paths (`forwardChat` for OpenAI, `forwardOpenAiChatCompletion` for Anthropic) already know, before they write anything, whether the upstream refused the request. They get an optional hook: when the hook says the router will try another candidate, they write nothing and return the failure. Without the hook they behave as today, so explicit models do not change. Every 429 and sign-in failure that the server sees, routed or not, goes to the cooldowns.
 
+The Claude stream translator (`writeOpenAiStream`) gets a mode for routed requests: it reads the upstream events without writing until the first content, and returns a stream `error` met before it instead of writing the 200. The OpenAI path already writes nothing before its first frame. Without the mode, the stream is written as today.
+
 The shipped profiles carry hub's matrix of 2026-12-22 (`kit/roles/models.json`) as ordered lists; the second candidate is the role's fallback there, or the other subscription's strongest model when the role had none:
 
 | Profile | Standard list | High list |
@@ -70,7 +76,7 @@ The shipped profiles carry hub's matrix of 2026-12-22 (`kit/roles/models.json`) 
 | `simple` | `claude-haiku-5-5`, `gpt-6-luna` | `claude-sonnet-5-6` medium, `gpt-6.2-sol` medium |
 | `classify` | `claude-haiku-5-5`, `gpt-6-luna` | none |
 
-The effort reaches an OpenAI model as `reasoning_effort`; for a Claude model on the chat path it is not sent, because the adapter has no field for it. `/v1/route` returns it for the runtime to use.
+The effort reaches an OpenAI model as `reasoning_effort` and a Claude model as `output_config.effort` (the Messages API field, values `low` to `max`). `/v1/route` returns it for the runtime to use.
 
 A classifier answer in `shadow` arrives after the request was sent; the proxy logs it as `route-shadow profile=<p> would=<tier>` and drops it.
 
@@ -81,6 +87,7 @@ A classifier answer in `shadow` arrives after the request was sent; the proxy lo
 - A request that names a model is sent during a cooldown, because its client chose that model and may know better than the proxy.
 - The classifier sees only the last user message, because it is the request and the history would cost tokens on every call.
 - The default mode of the classifier is `shadow`, so its ratings can be compared with real outcomes before it changes routing.
+- A stream error of an unknown type counts as 500, so it falls back: a new kind of overload should not reach the client while another candidate could answer.
 
 ## Out of scope
 
@@ -94,6 +101,8 @@ A classifier answer in `shadow` arrives after the request was sent; the proxy lo
 - **The classifier spends a subscription.** Every `auto` request outside `off` costs one Haiku call, or a gpt-6-luna call when Claude is cooling. The log names each one.
 - **Latency.** In `on` the request waits for the classifier, up to 5 seconds.
 - **A coarse cooldown.** A limit of one Claude model skips every Claude candidate for its duration.
+- **The effort on the Claude Code session.** The Messages API documents `output_config.effort` for every Claude model the profiles name; whether the Claude Code session accepts it is not verified. R18 resends without it on a 400 that names it, so the worst case is one extra call and the old behaviour.
+- **A later first byte on Claude streams.** A routed Claude stream sends its headers with the first content instead of at once; a client with a short timeout before the first byte waits as long as for the first token.
 - **A rating from untrusted text.** The text of a request, such as a PR under review, can try to steer the classifier. R11 only lets it raise the tier, so the worst case is a stronger model than needed.
 
 ## Open questions
