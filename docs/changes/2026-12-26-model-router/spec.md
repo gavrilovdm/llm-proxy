@@ -41,7 +41,7 @@ Status: accepted
 
 ## Tests this change rewrites
 
-- none
+- `tests/openai-proxy.test.ts`: `R23 merges both model lists and survives one failing` → compares the list without the `auto/<profile>` entries, which R9 adds.
 
 ## Design
 
