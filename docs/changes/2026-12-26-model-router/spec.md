@@ -20,6 +20,7 @@ Status: accepted
 13. R13: `POST /v1/route` with the proxy key takes `{profile, runtimes?, avoid_providers?, text?}` and answers 200 `{provider, model, effort, runtime, tier, decision_id}` for the first candidate that is not cooling, whose runtime is in `runtimes` (`claude` for Anthropic, `codex` for OpenAI; both when absent) and whose provider is not in `avoid_providers`. With `text` and the classifier `on`, the tier comes from R10 and R11. No such candidate gets 503 with `retry_after` in seconds when a cooldown is the cause; an unknown profile or a wrong body gets 400.
 14. R14: `POST /v1/route/report` with the proxy key takes `{provider, outcome, reset_at?}`, where `outcome` is `usage-limit` or `signed-out`, puts that subscription in the cooldown of R5 (`reset_at` in place of `Retry-After`) and answers 204. A wrong body gets 400.
 15. R15: Every routed request and every `/v1/route` answer logs one line `route profile=<p> tier=<t> model=<m> skipped=<list>` with no prompt text, and the usage journal entry of an `auto` call carries its profile. The `usage project=… model=… in=… out=…` line keeps its format.
+16. R16: `router.json` can limit a project to a list of providers (`projects: {<name>: {providers: [...]}}`). The project of an `auto` request is its `x-cpx-project` header, and of a `/v1/route` request its `project` field, else that header. For such a project an `auto` request, a `/v1/route` answer and the classifier never use a candidate of a provider outside the list. When the list leaves no candidate, the client gets 503 with no `Retry-After`. Explicit model names are not limited.
 
 ## Acceptance criteria
 
@@ -38,6 +39,7 @@ Status: accepted
 - R13: `it("R13 tells an agent runtime what to start")` (`tests/route-endpoint.test.ts`): runtimes, avoided providers, a cooldown, the tier with text, 503, 400, no key.
 - R14: `it("R14 takes a limit reported by a runtime")` (`tests/route-endpoint.test.ts`).
 - R15: `it("R15 logs the route without prompt text")` (`tests/router.test.ts`).
+- R16: `it("R16 a project stays on its providers")` (`tests/router.test.ts`): an `auto` request, a `/v1/route` answer with the field and with the header, the classifier, no candidate left, an explicit model.
 
 ## Tests this change rewrites
 
@@ -47,7 +49,7 @@ Status: accepted
 
 A new folder `src/router/`:
 
-- `profiles.ts`: the shipped profiles and the reading of `~/.llm-proxy/router.json` (`{classifier?, profiles?: {<name>: {candidates, high?}}}`, each candidate `{model, effort?}`).
+- `profiles.ts`: the shipped profiles and the reading of `~/.llm-proxy/router.json` (`{classifier?, profiles?: {<name>: {candidates, high?}}, projects?: {<name>: {providers}}}`, each candidate `{model, effort?}`).
 - `cooldowns.ts`: the cooldown of each subscription (`anthropic`, `openai`), in memory, on an injected clock.
 - `router.ts`: picks the list (standard or `high`), drops cooling candidates, and runs the attempts in order.
 - `classifier.ts`: one call through the `classify` profile with a forced JSON answer (`response_format` with a schema), parsed into the fixed values.
@@ -82,7 +84,7 @@ A classifier answer in `shadow` arrives after the request was sent; the proxy lo
 
 ## Out of scope
 
-- New providers (DeepSeek, OpenRouter), budgets and per-project provider lists: stage 3.
+- New providers (DeepSeek, OpenRouter) and budgets: stage 3.
 - Ratings of models and evals: stages 4 to 6.
 - `auto` on `/v1/responses` and the passthrough: agent runtimes use `/v1/route` instead.
 - Moving hub's roles to profiles: [gavrilovdm/hub#317](https://github.com/gavrilovdm/hub/issues/317).
