@@ -5,6 +5,7 @@ import { jsonResponse } from "./support/stubs.js";
 import { ANTHROPIC_MESSAGES, claudeMessage, claudeRating, isClassifierCall, openAiText, sentBody } from "./support/router.js";
 import { parseRouterConfig, type ClassifierMode } from "../src/router/profiles.js";
 import { OAuthError } from "../src/errors.js";
+import type { UsageRecord } from "../src/ports.js";
 
 afterEach(closeProxies);
 
@@ -174,5 +175,67 @@ describe("the classifier", () => {
     const sent = await Promise.all(selfRated.http.requests.map(sentBody));
     expect(sent.map((body) => body.model)).toEqual(["claude-haiku-5-5"]);
     expect(sent.some(isClassifierCall)).toBe(false);
+  });
+
+  it("R19 the classifier's call has its own journal entry", async () => {
+    const settled = () => new Promise((resolve) => setTimeout(resolve, 20));
+    const own = (records: UsageRecord[]) => records.filter((record) => record.classifier);
+
+    for (const mode of ["shadow", "on"] as const) {
+      const { proxy } = await routed({ mode, rating: () => claudeRating({ complexity: "high", risk: "low" }) });
+      await settled();
+      expect(own(proxy.records)).toMatchObject([
+        { project: "job-agent", model: "claude-haiku-5-5", ok: true, input: 5, output: 5, classifier: mode, profile: "tiered", tier: "high", rating: { complexity: "high", risk: "low" } },
+      ]);
+      expect(proxy.records.filter((record) => !record.classifier)).toMatchObject([{ profile: "tiered", tier: mode === "on" ? "high" : "standard" }]);
+      expect(proxy.lines).toContain("usage project=job-agent model=claude-haiku-5-5 in=5 out=5 cache_read=0 cache_write=0");
+      expect(JSON.stringify(proxy.records)).not.toContain("rotate the OAuth");
+      await closeProxies();
+    }
+
+    const unusable = await routed({ mode: "on", rating: () => claudeRating({ complexity: "extreme", risk: "low" }) });
+    expect(own(unusable.proxy.records)).toMatchObject([{ ok: true, input: 5, tier: "standard" }]);
+    expect(own(unusable.proxy.records)[0]).not.toHaveProperty("rating");
+    await closeProxies();
+
+    const refused = await routed({ mode: "on", rating: () => jsonResponse({ type: "error", error: { type: "api_error", message: "x" } }, 500) });
+    expect(own(refused.proxy.records)).toMatchObject([{ ok: false, error: "500", classifier: "on", profile: "tiered" }]);
+    expect(own(refused.proxy.records)[0]).not.toHaveProperty("tier");
+    await closeProxies();
+
+    const late = await startProxy({
+      router: { config: config("on"), wait: now },
+      handler: async (request) => {
+        if (!isClassifierCall(await sentBody(request))) return claudeMessage("answer");
+        return new Promise<Response>((_resolve, reject) => {
+          if (request.signal.aborted) reject(request.signal.reason);
+          request.signal.addEventListener("abort", () => reject(request.signal.reason));
+        });
+      },
+    });
+    await late.chat({ model: "auto/tiered" });
+    await settled();
+    expect(own(late.records)).toMatchObject([{ ok: false, error: "AbortError", classifier: "on" }]);
+    await closeProxies();
+
+    const viaOpenAi = await startProxy({
+      router: {
+        config: parseRouterConfig({
+          classifier: "on",
+          profiles: {
+            tiered: { candidates: [{ model: "claude-sonnet-5-6" }], high: [{ model: "claude-opus-5-6" }] },
+            classify: { candidates: [{ model: "gpt-6-luna" }] },
+          },
+        }),
+        wait: never,
+      },
+      handler: () => sse([created, ...textEvents([JSON.stringify({ complexity: "low", risk: "high" })]), completed()]),
+    });
+    const route = await viaOpenAi.send("/v1/route", { profile: "tiered", project: "other-app", text: "drop the table" });
+    expect(await route.json()).toMatchObject({ tier: "high" });
+    expect(viaOpenAi.records).toMatchObject([
+      { project: "other-app", model: "gpt-6-luna", ok: true, classifier: "on", profile: "tiered", tier: "high", rating: { complexity: "low", risk: "high" } },
+    ]);
+    expect(viaOpenAi.records[0]!.input + viaOpenAi.records[0]!.cacheRead).toBeGreaterThan(0);
   });
 });

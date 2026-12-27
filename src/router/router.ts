@@ -1,6 +1,6 @@
 import { isOpenAiModel } from "../openai/models.js";
 import type { Clock, Logger } from "../ports.js";
-import { rate, tierOf, type Ask, type Rating, type Tier } from "./classifier.js";
+import { rate, tierOf, type Ask, type ClassifierCall, type Rating, type Tier } from "./classifier.js";
 import { Cooldowns, type Failure, type Provider } from "./cooldowns.js";
 import { CLASSIFY_PROFILE, DEFAULT_ROUTER_CONFIG, type Candidate, type Profile, type RouterConfig } from "./profiles.js";
 
@@ -85,25 +85,25 @@ export class Router {
     const mode = this.config.classifier;
     if (mode === "off" || text === null || profileName === CLASSIFY_PROFILE || !profile.high?.length) return "standard";
     if (mode === "shadow") {
-      void this.rating(text, ask, project).then((rating) =>
+      void this.rating(text, ask, { project, profile: profileName, mode }).then((rating) =>
         this.logger.info(`route-shadow profile=${profileName} would=${tierOf(rating)}`),
       );
       return "standard";
     }
-    return tierOf(await this.rating(text, ask, project));
+    return tierOf(await this.rating(text, ask, { project, profile: profileName, mode }));
   }
 
   logRoute(profile: string, tier: Tier, model: string | null, skipped: string[]): void {
     this.logger.info(`route profile=${profile} tier=${tier} model=${model ?? "none"} skipped=${skipped.join(",")}`);
   }
 
-  private async rating(text: string, ask: Ask, project: string): Promise<Rating | null> {
+  private async rating(text: string, ask: Ask, call: Omit<ClassifierCall, "model" | "chat">): Promise<Rating | null> {
     const classify = this.profile(CLASSIFY_PROFILE);
     const candidate = classify?.candidates.find((entry) => {
       const provider = providerOf(entry.model);
-      return this.allows(project, provider) && !this.cooldowns.cooling(provider, entry.model);
+      return this.allows(call.project, provider) && !this.cooldowns.cooling(provider, entry.model);
     });
     if (!candidate) return null;
-    return rate(text, candidate.model, ask, () => this.wait(CLASSIFIER_TIMEOUT_MS));
+    return rate(text, { ...call, model: candidate.model }, ask, () => this.wait(CLASSIFIER_TIMEOUT_MS));
   }
 }

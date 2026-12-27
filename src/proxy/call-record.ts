@@ -1,30 +1,31 @@
 import type { IncomingHttpHeaders } from "node:http";
-import type { Logger, UsageStore } from "../ports.js";
+import type { Logger, RouteNote, UsageStore } from "../ports.js";
 import { extractProject } from "./headers.js";
 import { formatTokenUsage, type TokenUsage } from "./openai-adapter.js";
 import { startChatCall, type ChatCallInfo } from "./telemetry.js";
 
 export interface CallRecord {
-  succeed(usage: TokenUsage, answer: string): void;
+  succeed(usage: TokenUsage, answer: string, note?: RouteNote): void;
   fail(error: unknown, status?: number): void;
 }
 
 export function startCallRecord(
   headers: IncomingHttpHeaders,
-  info: Omit<ChatCallInfo, "project">,
+  { route, ...info }: Omit<ChatCallInfo, "project"> & { project?: string; route?: RouteNote | undefined },
   sinks: { usage?: UsageStore | undefined; logger: Logger },
 ): CallRecord {
-  const project = extractProject(headers);
+  const project = info.project ?? extractProject(headers);
   const startedAt = Date.now();
   const call = startChatCall(headers, { ...info, project });
 
-  const append = (outcome: { ok: boolean; error?: string }, usage?: TokenUsage): void => {
+  const append = (outcome: { ok: boolean; error?: string }, usage?: TokenUsage, note?: RouteNote): void => {
     sinks.usage
       ?.append({
         at: Date.now(),
         project,
         model: info.model,
-        ...(info.profile ? { profile: info.profile } : {}),
+        ...route,
+        ...note,
         stream: info.stream,
         ...outcome,
         durationMs: Date.now() - startedAt,
@@ -39,9 +40,9 @@ export function startCallRecord(
   };
 
   return {
-    succeed(usage, answer) {
+    succeed(usage, answer, note) {
       call.succeed(usage, answer);
-      append({ ok: true }, usage);
+      append({ ok: true }, usage, note);
       sinks.logger.info(`usage project=${project} model=${info.model} ${formatTokenUsage(usage)}`);
     },
     fail(error, status) {

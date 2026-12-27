@@ -188,7 +188,8 @@ and risk) with the `classify` profile. A high rating picks the profile's high
 tier; it never picks a lower one, and a failure or a 5-second timeout keeps the
 standard tier. `off` never calls it, `shadow` (the default) only logs
 `route-shadow profile=… would=…`, and `on` waits for it. Each rating is one
-Haiku or gpt-6-luna call on your subscription.
+Haiku or gpt-6-luna call on your subscription, with its own entry in the usage
+journal.
 
 **Agent runtimes** such as Codex and Claude Code cannot switch providers in the
 middle of a run, so they ask before it:
@@ -304,10 +305,15 @@ Open `http://127.0.0.1:8787/dashboard` (or `https://<public-host>/dashboard`)
 and paste the proxy key once; the browser keeps it in localStorage. The page
 shows calls, input/output/cache tokens, latency and errors for 24 hours, 7 or
 30 days, a chart by project, a project × model table and the last 20 calls.
+For `auto/<profile>` requests it also shows which model answered each profile
+and tier, how many calls came after a skipped candidate, and what the
+classifier rated and spent. The classifier's calls count in the totals.
 It refreshes every 30 seconds.
 
 Data comes from `~/.llm-proxy/usage.jsonl`: one line per OpenAI-format chat
 call with project, model, tokens, duration and status — never prompts or keys.
+A routed call adds its `profile`, `tier` and `skipped` models; a classifier call
+adds `classifier` (its mode) and `rating`.
 The page needs no key to load; its data API (`/dashboard/api/usage`) does.
 
 ## OpenTelemetry

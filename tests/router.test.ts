@@ -6,6 +6,7 @@ import { ANTHROPIC_MESSAGES, claudeMessage, openAiText, sentBody } from "./suppo
 import { parseRouterConfig } from "../src/router/profiles.js";
 import { RESPONSES_URL } from "./support/openai-proxy.js";
 import { OAuthError } from "../src/errors.js";
+import type { UsageRecord } from "../src/ports.js";
 
 afterEach(closeProxies);
 
@@ -446,5 +447,39 @@ describe("auto requests", () => {
     expect(proxy.lines.join("\n")).not.toContain("secret prompt");
     expect(proxy.records.map((record) => record.profile)).toEqual(["duo", "duo"]);
     expect(proxy.lines.some((line) => /^usage project=job-agent model=gpt-6\.3-astra in=/.test(line))).toBe(true);
+  });
+
+  it("R15 the journal entry carries the route", async () => {
+    const claudeStatus = { value: 200 };
+    const proxy = await startProxy({
+      router: { config: twoWay },
+      handler: (request) => {
+        if (request.url !== ANTHROPIC_MESSAGES) return openAiText("ok");
+        return claudeStatus.value === 200
+          ? claudeMessage("ok")
+          : jsonResponse({ type: "error", error: { type: "rate_limit_error", message: "slow down" } }, claudeStatus.value);
+      },
+    });
+    const ask = async (model: string) => (await proxy.chat({ model, messages: [{ role: "user", content: "secret prompt" }] })).text();
+
+    await ask("auto/duo");
+    claudeStatus.value = 429;
+    await ask("auto/duo");
+    await ask("auto/duo");
+    await ask("gpt-6-luna");
+
+    const route = (record: UsageRecord) => [record.model, record.ok, record.profile, record.tier, record.skipped];
+    expect(proxy.records.map(route)).toEqual([
+      ["claude-opus-5-6", true, "duo", "standard", undefined],
+      ["claude-opus-5-6", false, "duo", "standard", undefined],
+      ["gpt-6.3-astra", true, "duo", "standard", ["claude-opus-5-6"]],
+      ["gpt-6.3-astra", true, "duo", "standard", ["claude-opus-5-6"]],
+      ["gpt-6-luna", true, undefined, undefined, undefined],
+    ]);
+    expect(JSON.stringify(proxy.records)).not.toContain("secret prompt");
+
+    await proxy.send("/v1/route/report", { provider: "openai", outcome: "usage-limit" });
+    expect((await proxy.chat({ model: "auto/duo" })).status).toBe(503);
+    expect(proxy.records).toHaveLength(5);
   });
 });

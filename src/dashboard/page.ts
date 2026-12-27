@@ -202,7 +202,10 @@ td .dot { display: inline-block; width: 8px; height: 8px; border-radius: 2px; ma
       seriesOf().map((s) => '<span><i style="background:' + s.color + '"></i>' + esc(s.name) + "</span>").join("") +
       '</div></div><div class="chart" id="chart"></div></section>' +
       '<div class="grid2"><section class="card"><h2>By project and model</h2><div class="table-wrap">' + breakdownTable() + "</div></section>" +
-      '<section class="card"><h2>Recent calls</h2><div class="table-wrap">' + recentTable() + "</div></section></div>";
+      '<section class="card"><h2>Recent calls</h2><div class="table-wrap">' + recentTable() + "</div></section>" +
+      (data.routing.length ? '<section class="card"><h2>Routing by profile</h2><div class="table-wrap">' + routingTable() + "</div></section>" : "") +
+      (data.classifier.length ? '<section class="card"><h2>Classifier</h2><div class="table-wrap">' + classifierTable() + "</div></section>" : "") +
+      "</div>";
 
     app.querySelectorAll("[data-range]").forEach((b) => b.addEventListener("click", () => { range = b.dataset.range; store.set(RANGE, range); load(); }));
     app.querySelectorAll("[data-metric]").forEach((b) => b.addEventListener("click", () => { metric = b.dataset.metric; render(); }));
@@ -291,10 +294,32 @@ td .dot { display: inline-block; width: 8px; height: 8px; border-radius: 2px; ma
       "</tbody></table>";
   }
 
+  const num = (v) => "<td class=num>" + full.format(v) + "</td>";
+  const errors = (n) => "<td class=num>" + (n ? '<span class="err">' + full.format(n) + "</span>" : "0") + "</td>";
+  const allInput = (r) => r.input + r.cacheRead + r.cacheWrite;
+
+  function routingTable() {
+    return "<table><thead><tr><th>Profile</th><th>Tier</th><th>Model</th><th class=num>Calls</th><th class=num>After a skip</th><th class=num>Input</th><th class=num>Output</th><th class=num>Errors</th></tr></thead><tbody>" +
+      data.routing.map((r) => "<tr><td>" + esc(r.profile) + "</td><td>" + esc(r.tier || "—") + "</td><td>" + esc(r.model) + "</td>" + num(r.calls) + num(r.afterSkip) + num(allInput(r)) + num(r.output) + errors(r.errors) + "</tr>").join("") +
+      "</tbody></table>";
+  }
+
+  function classifierTable() {
+    return "<table><thead><tr><th>Profile</th><th>Mode</th><th class=num>Calls</th><th class=num>Rated high</th><th class=num>Unrated</th><th class=num>Input</th><th class=num>Output</th><th class=num>Errors</th></tr></thead><tbody>" +
+      data.classifier.map((r) => "<tr><td>" + esc(r.profile) + "</td><td>" + esc(r.mode) + "</td>" + num(r.calls) + num(r.high) + num(r.unrated) + num(allInput(r)) + num(r.output) + errors(r.errors) + "</tr>").join("") +
+      "</tbody></table>";
+  }
+
+  function routeOf(r) {
+    if (!r.profile) return "—";
+    if (r.classifier) return "classifier (" + r.classifier + ") for " + r.profile + (r.rating ? " → " + r.tier : r.ok ? " → unrated" : "");
+    return r.profile + (r.tier ? " · " + r.tier : "") + (r.skipped ? " · after " + r.skipped.join(", ") : "");
+  }
+
   function recentTable() {
     if (!data.recent.length) return '<div class="empty">No calls in this range yet.</div>';
-    return "<table><thead><tr><th>Time</th><th>Project</th><th>Model</th><th class=num>Input</th><th class=num>Output</th><th class=num>Duration</th><th>Status</th></tr></thead><tbody>" +
-      data.recent.map((r) => "<tr><td>" + new Date(r.at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" }) + "</td><td>" + esc(r.project) + "</td><td>" + esc(r.model) + (r.stream ? " · stream" : "") + "</td><td class=num>" + full.format(r.input + r.cacheRead + r.cacheWrite) + "</td><td class=num>" + full.format(r.output) + "</td><td class=num>" + ms(r.durationMs) + "</td><td>" + (r.ok ? "ok" : '<span class="err">✕ ' + esc(r.error || "error") + "</span>") + "</td></tr>").join("") +
+    return "<table><thead><tr><th>Time</th><th>Project</th><th>Model</th><th>Route</th><th class=num>Input</th><th class=num>Output</th><th class=num>Duration</th><th>Status</th></tr></thead><tbody>" +
+      data.recent.map((r) => "<tr><td>" + new Date(r.at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" }) + "</td><td>" + esc(r.project) + "</td><td>" + esc(r.model) + (r.stream ? " · stream" : "") + "</td><td>" + esc(routeOf(r)) + "</td><td class=num>" + full.format(r.input + r.cacheRead + r.cacheWrite) + "</td><td class=num>" + full.format(r.output) + "</td><td class=num>" + ms(r.durationMs) + "</td><td>" + (r.ok ? "ok" : '<span class="err">✕ ' + esc(r.error || "error") + "</span>") + "</td></tr>").join("") +
       "</tbody></table>";
   }
 

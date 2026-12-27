@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { Logger, UsageStore } from "../ports.js";
+import type { Logger, RouteNote, UsageStore } from "../ports.js";
 import { startCallRecord } from "../proxy/call-record.js";
 import type { Failure } from "../router/cooldowns.js";
 import type { Fallback } from "../router/router.js";
@@ -22,7 +22,7 @@ export interface ForwardContext extends OpenAiUpstream {
   usage?: UsageStore | undefined;
   observe?: ((failure: Failure) => void) | undefined;
   fallback?: Fallback | undefined;
-  profile?: string | undefined;
+  route?: RouteNote | undefined;
 }
 
 interface Reply {
@@ -152,7 +152,7 @@ async function forwardCall(
       upstreamModel: resolveOpenAiModel(call.model),
       stream: call.stream,
       messages: call.messages,
-      ...(context.profile ? { profile: context.profile } : {}),
+      route: context.route,
     },
     context,
   );

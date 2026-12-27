@@ -7,6 +7,8 @@
  * in-memory substitutes and no I/O.
  */
 
+import type { Rating, Tier } from "./router/classifier.js";
+
 /** Wall-clock time. Injected so token-expiry logic is testable without waiting. */
 export interface Clock {
   now(): number;
@@ -101,13 +103,20 @@ export interface Logger {
   error(message: string): void;
 }
 
+export interface RouteNote {
+  profile?: string;
+  tier?: Tier;
+  skipped?: string[];
+  classifier?: "shadow" | "on";
+  rating?: Rating;
+}
+
 /** One OpenAI-format chat call, as the dashboard sees it. */
-export interface UsageRecord {
+export interface UsageRecord extends RouteNote {
   /** Epoch millis when the call finished. */
   at: number;
   project: string;
   model: string;
-  profile?: string;
   stream: boolean;
   ok: boolean;
   /** Upstream status or error name when `ok` is false. */

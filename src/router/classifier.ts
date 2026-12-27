@@ -9,7 +9,15 @@ export interface Rating {
   risk: Risk;
 }
 
-export type Ask = (model: string, chat: ChatRequest, signal: AbortSignal) => Promise<string>;
+export interface ClassifierCall {
+  model: string;
+  chat: ChatRequest;
+  project: string;
+  profile: string;
+  mode: "shadow" | "on";
+}
+
+export type Ask = (call: ClassifierCall, signal: AbortSignal) => Promise<Rating | null>;
 
 export const CLASSIFIER_INPUT_LIMIT = 4000;
 
@@ -47,12 +55,12 @@ export function classifierRequest(model: string, text: string): ChatRequest {
 
 export async function rate(
   text: string,
-  model: string,
+  call: Omit<ClassifierCall, "chat">,
   ask: Ask,
   timeout: () => Promise<void>,
 ): Promise<Rating | null> {
   const controller = new AbortController();
-  const answer = ask(model, classifierRequest(model, text), controller.signal).then(parseRating, () => null);
+  const answer = ask({ ...call, chat: classifierRequest(call.model, text) }, controller.signal).catch(() => null);
   const expired = timeout().then(() => {
     controller.abort();
     return null;
