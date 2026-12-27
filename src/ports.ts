@@ -7,8 +7,6 @@
  * in-memory substitutes and no I/O.
  */
 
-import type { Rating, Tier } from "./router/classifier.js";
-
 /** Wall-clock time. Injected so token-expiry logic is testable without waiting. */
 export interface Clock {
   now(): number;
@@ -101,6 +99,15 @@ export interface Logger {
   info(message: string): void;
   warn(message: string): void;
   error(message: string): void;
+}
+
+export type Tier = "standard" | "high";
+export type Complexity = "low" | "medium" | "high";
+export type Risk = "low" | "high";
+
+export interface Rating {
+  complexity: Complexity;
+  risk: Risk;
 }
 
 export interface RouteNote {

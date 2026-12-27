@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { closeProxies, startProxy } from "./support/openai-proxy.js";
 import { completed, created, sse, textEvents } from "./support/openai.js";
 import { jsonResponse } from "./support/stubs.js";
@@ -178,12 +178,11 @@ describe("the classifier", () => {
   });
 
   it("R19 the classifier's call has its own journal entry", async () => {
-    const settled = () => new Promise((resolve) => setTimeout(resolve, 20));
     const own = (records: UsageRecord[]) => records.filter((record) => record.classifier);
 
     for (const mode of ["shadow", "on"] as const) {
       const { proxy } = await routed({ mode, rating: () => claudeRating({ complexity: "high", risk: "low" }) });
-      await settled();
+      await vi.waitFor(() => expect(own(proxy.records)).toHaveLength(1));
       expect(own(proxy.records)).toMatchObject([
         { project: "job-agent", model: "claude-haiku-5-5", ok: true, input: 5, output: 5, classifier: mode, profile: "tiered", tier: "high", rating: { complexity: "high", risk: "low" } },
       ]);
@@ -214,7 +213,7 @@ describe("the classifier", () => {
       },
     });
     await late.chat({ model: "auto/tiered" });
-    await settled();
+    await vi.waitFor(() => expect(own(late.records)).toHaveLength(1));
     expect(own(late.records)).toMatchObject([{ ok: false, error: "AbortError", classifier: "on" }]);
     await closeProxies();
 

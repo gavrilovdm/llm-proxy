@@ -481,5 +481,17 @@ describe("auto requests", () => {
     await proxy.send("/v1/route/report", { provider: "openai", outcome: "usage-limit" });
     expect((await proxy.chat({ model: "auto/duo" })).status).toBe(503);
     expect(proxy.records).toHaveLength(5);
+
+    const signedOut = await startProxy({
+      router: { config: twoWay },
+      claudeTokens: { getAccessToken: async () => Promise.reject(new OAuthError("sign in again", "login_required")) },
+      handler: () => openAiText("ok"),
+    });
+    await signedOut.chat({ model: "auto/duo" });
+    expect(signedOut.records.map(route)).toEqual([
+      ["claude-opus-5-6", false, "duo", "standard", undefined],
+      ["gpt-6.3-astra", true, "duo", "standard", ["claude-opus-5-6"]],
+    ]);
+    expect(signedOut.records[0]).toMatchObject({ error: "401" });
   });
 });

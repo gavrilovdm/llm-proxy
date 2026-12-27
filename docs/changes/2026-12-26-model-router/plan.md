@@ -18,7 +18,7 @@ Spec: [spec.md](spec.md)
 - `tests/router.test.ts`, `tests/router-config.test.ts`, `tests/router-classifier.test.ts`, `tests/route-endpoint.test.ts`, `tests/router-stream.test.ts`, `tests/support/router.ts`, `tests/support/openai-proxy.ts` — the tests below and their stubs
 - `tests/openai-proxy.test.ts` — the model list test that R9 rewrites
 - `src/dashboard/aggregate.ts`, `src/dashboard/page.ts` — the routing and classifier tables, the route of a recent call (R20)
-- `tests/dashboard.test.ts` — the summary and the API (R20)
+- `tests/dashboard.test.ts` — the summary (R20)
 - `README.md`, `AGENTS.md` — profiles, fallback, the classifier, the routes
 - `package.json`, `package-lock.json` — version 0.8.0, then 0.9.0 with the amendment of 2026-12-28
 - `docs/changes/2026-12-26-model-router/*.md` — these artifacts

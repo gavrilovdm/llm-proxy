@@ -1,6 +1,6 @@
 import { isOpenAiModel } from "../openai/models.js";
-import type { Clock, Logger } from "../ports.js";
-import { rate, tierOf, type Ask, type ClassifierCall, type Rating, type Tier } from "./classifier.js";
+import type { Clock, Logger, Rating, Tier } from "../ports.js";
+import { rate, tierOf, type Ask, type ClassifierCall } from "./classifier.js";
 import { Cooldowns, type Failure, type Provider } from "./cooldowns.js";
 import { CLASSIFY_PROFILE, DEFAULT_ROUTER_CONFIG, type Candidate, type Profile, type RouterConfig } from "./profiles.js";
 

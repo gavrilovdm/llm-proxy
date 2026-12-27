@@ -19,7 +19,7 @@ import {
 } from "./headers.js";
 import { fetchHttpClient } from "../adapters.js";
 import { VERSION } from "../version.js";
-import { startCallRecord } from "./call-record.js";
+import { startCallRecord, type CallRecord } from "./call-record.js";
 import type { ChatRequest } from "../openai/chat-request.js";
 import { OpenAiFailure } from "../openai/failure.js";
 import { codexCatalog, forwardChat, forwardResponses, forwardSearch, isUsageLimit, listOpenAiModels, type ForwardContext } from "../openai/forward.js";
@@ -389,6 +389,20 @@ async function claudeFailure(upstreamResponse: Response, model?: string): Promis
   };
 }
 
+function startClaudeRecord(chat: OpenAiChatCompletionRequest, request: IncomingMessage, options: ProxyServerOptions, route?: RouteNote): CallRecord {
+  return startCallRecord(
+    request.headers,
+    {
+      model: chat.model,
+      upstreamModel: MODEL_ALIASES[chat.model] ?? chat.model,
+      stream: chat.stream === true,
+      messages: chat.messages ?? chat.input,
+      route,
+    },
+    options,
+  );
+}
+
 async function forwardOpenAiChatCompletion(
   openAiRequest: OpenAiChatCompletionRequest,
   request: IncomingMessage,
@@ -401,17 +415,7 @@ async function forwardOpenAiChatCompletion(
   const anthropicRequest = toAnthropicMessagesRequest(openAiRequest);
   const headers = buildUpstreamHeaders(request.headers, accessToken);
   headers.set("content-type", "application/json");
-  const record = startCallRecord(
-    request.headers,
-    {
-      model: openAiRequest.model,
-      upstreamModel: MODEL_ALIASES[openAiRequest.model] ?? openAiRequest.model,
-      stream: openAiRequest.stream === true,
-      messages: openAiRequest.messages ?? openAiRequest.input,
-      route: routing.route,
-    },
-    options,
-  );
+  const record = startClaudeRecord(openAiRequest, request, options, routing.route);
 
   let usage: TokenUsage;
   let answer = "";
@@ -588,11 +592,14 @@ async function sendCandidate(
   }
   const effort = claudeEffort(chat.reasoning_effort, candidate.effort);
   const routing: ClaudeRouting = { ...observeClaude(router), fallback, route, ...(effort ? { effort } : {}) };
+  const claudeChat = { ...chat, model: candidate.model };
   let accessToken: string;
   try {
     accessToken = await options.tokens.getAccessToken();
   } catch (error) {
-    if (error instanceof OAuthError && error.code === "login_required") {
+    const signedOut = error instanceof OAuthError && error.code === "login_required";
+    startClaudeRecord(claudeChat, request, options, route).fail(new Error("No Claude access token"), signedOut ? 401 : undefined);
+    if (signedOut) {
       routing.observe({ status: 401 });
       const write = async () => writeError(response, 401, "authentication_error", error.message);
       if (!fallback.takeOver({ status: 401 }, write)) await write();
@@ -603,7 +610,7 @@ async function sendCandidate(
     if (!fallback.takeOver({ status: null }, write)) await write();
     return;
   }
-  await forwardOpenAiChatCompletion({ ...chat, model: candidate.model }, request, response, options, http, accessToken, routing);
+  await forwardOpenAiChatCompletion(claudeChat, request, response, options, http, accessToken, routing);
 }
 
 class ClassifierRefused extends Error {
@@ -641,7 +648,9 @@ function askFor(request: IncomingMessage, options: ProxyServerOptions, http: Htt
       record.succeed(answer.usage, answer.text, { tier: tierOf(rating), ...(rating ? { rating } : {}) });
       return rating;
     } catch (error) {
-      record.fail(error, error instanceof ClassifierRefused ? error.status : undefined);
+      const failure = new Error("The classifier call failed.");
+      if (error instanceof Error) failure.name = error.name;
+      record.fail(failure, error instanceof ClassifierRefused ? error.status : undefined);
       throw error;
     }
   };

@@ -1,13 +1,5 @@
 import type { ChatRequest } from "../openai/chat-request.js";
-
-export type Tier = "standard" | "high";
-export type Complexity = "low" | "medium" | "high";
-export type Risk = "low" | "high";
-
-export interface Rating {
-  complexity: Complexity;
-  risk: Risk;
-}
+import type { Complexity, Rating, Risk, Tier } from "../ports.js";
 
 export interface ClassifierCall {
   model: string;

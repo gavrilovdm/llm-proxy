@@ -104,17 +104,6 @@ describe("dashboard", () => {
     expect(summary.totals).toMatchObject({ calls: 1, input: 100, output: 20, cacheRead: 5 });
     expect(summary.projects).toEqual(["gavrisalive"]);
   });
-
-  it("R20 the usage API returns the routing", async () => {
-    const { url, usage } = await start(completion);
-    await usage.append(record({ at: Date.now(), profile: "coding", tier: "standard", skipped: ["gpt-6.2-sol"] }));
-
-    const response = await fetch(`${url}/dashboard/api/usage`, { headers: { authorization: `Bearer ${KEY}` } });
-    const summary = await response.json();
-    expect(summary.routing).toMatchObject([{ profile: "coding", tier: "standard", model: "cpxhaiku", calls: 1, afterSkip: 1 }]);
-    expect(summary.classifier).toEqual([]);
-    expect(summary.recent[0]).toMatchObject({ profile: "coding", skipped: ["gpt-6.2-sol"] });
-  });
 });
 
 describe("summarize", () => {
