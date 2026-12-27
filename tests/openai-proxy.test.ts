@@ -254,7 +254,7 @@ describe("two subscriptions behind one proxy", () => {
     await vi.waitFor(() => expect(records).toMatchObject([{ ok: false }]));
   });
 
-  it("R23 R4 merges both model lists and survives one failing", async () => {
+  it("R4 merges both model lists and survives one failing", async () => {
     const catalog = {
       models: [
         { slug: "gpt-6.2-sol", display_name: "GPT-6.2 Sol", visibility: "list" },

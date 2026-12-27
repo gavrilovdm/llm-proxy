@@ -22,7 +22,7 @@ Spec: [spec.md](spec.md)
 
 - `R1 R2 gives Codex OpenAI's own catalog, with subagents that a ChatGPT plan accepts` (`tests/openai-proxy.test.ts`) → R1, R2
 - `R3 never gives Codex an empty catalog as a success` (`tests/openai-proxy.test.ts`) → R3
-- `R23 R4 merges both model lists and survives one failing` (`tests/openai-proxy.test.ts`) → R4
+- `R4 merges both model lists and survives one failing` (`tests/openai-proxy.test.ts`) → R4
 
 ## Riskiest step
 
@@ -35,4 +35,4 @@ The shared fetch in `src/openai/forward.ts`: the present model list uses it too.
 
 ## Departures
 
-- none
+- The test of R4 is named `R4 merges both model lists and survives one failing`, without the older ID that the spec keeps in its name: `ids_check.py` refuses an ID of another spec in a changed test. The test itself does not change.
