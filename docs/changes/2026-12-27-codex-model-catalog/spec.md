@@ -1,7 +1,7 @@
 # Spec: Codex subagents work through the proxy
 
 Intent: [intent.md](intent.md)
-Status: draft
+Status: accepted
 
 ## Requirements
 

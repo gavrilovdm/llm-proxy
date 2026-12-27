@@ -2,7 +2,7 @@
 
 - **Requested by:** the owner, after a Codex run through the proxy failed on 2026-12-27
 - **Date:** 2026-12-27
-- **Status:** draft
+- **Status:** accepted
 
 ## Problem
 
