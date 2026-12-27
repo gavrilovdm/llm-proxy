@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { completed, created, functionCallEvents, sse, textEvents } from "./support/openai.js";
-import { closeProxies, RESPONSES_URL, sseData, startProxy } from "./support/openai-proxy.js";
+import { closeProxies, OPENAI_TOKEN, PROXY_KEY, RESPONSES_URL, sseData, startProxy } from "./support/openai-proxy.js";
 
 afterEach(closeProxies);
 
@@ -66,6 +66,51 @@ describe("/v1/responses on a ChatGPT plan", () => {
       input: [{ role: "developer", content: "Be brief." }, { role: "user", content: "hi" }],
       tools: [own],
     });
+  });
+
+  it.each([true, false])("keeps the session of Codex on its way to OpenAI and back (stream: %s)", async (stream) => {
+    const { send, http, lines } = await startProxy({
+      handler: () => {
+        const answer = sse([created, ...textEvents(["done"]), completed()]);
+        answer.headers.set("x-codex-turn-state", "turn-2");
+        answer.headers.set("set-cookie", "upstream=1");
+        return answer;
+      },
+    });
+    const session = {
+      "session-id": "thread-1",
+      "thread-id": "thread-1",
+      "x-client-request-id": "thread-1",
+      "x-codex-window-id": "thread-1:0",
+      "x-codex-turn-state": "turn-1",
+    };
+    const response = await send("/v1/responses", { model: "gpt-6.2-sol", input: "hi", stream }, {
+      headers: {
+        ...session,
+        authorization: `Bearer ${PROXY_KEY}`,
+        cookie: "client=1",
+        "x-cpx-project": "hub-roles",
+        "x-codex-turn-metadata": "{}",
+      },
+    });
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("x-codex-turn-state")).toBe("turn-2");
+    expect(response.headers.has("set-cookie")).toBe(false);
+    expect(Object.fromEntries(http.requests[0]!.headers)).toEqual({
+      ...session,
+      authorization: `Bearer ${OPENAI_TOKEN}`,
+      "content-type": "application/json",
+      accept: "text/event-stream",
+    });
+    expect(lines.join("\n")).not.toContain("turn-");
+  });
+
+  it("sends no session headers when the client has none", async () => {
+    const { send, http } = await startProxy();
+    const response = await send("/v1/responses", { model: "gpt-6.2-sol", input: "hi" });
+    expect(response.headers.has("x-codex-turn-state")).toBe(false);
+    expect([...http.requests[0]!.headers.keys()].sort()).toEqual(["accept", "authorization", "content-type"]);
   });
 
   it("R19 refuses stateful and non-gpt requests", async () => {

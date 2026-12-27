@@ -1,3 +1,4 @@
+import type { IncomingHttpHeaders } from "node:http";
 import { OAuthError } from "../errors.js";
 import type { HttpClient, TokenProvider } from "../ports.js";
 import { OPENAI_API_URL } from "./endpoints.js";
@@ -7,6 +8,23 @@ import { failureFromResponse, OpenAiFailure } from "./failure.js";
 export interface OpenAiUpstream {
   tokens: TokenProvider;
   http: HttpClient;
+}
+
+export interface ResponseStream {
+  events: AsyncGenerator<ResponseEvent>;
+  sessionHeaders: Record<string, string>;
+}
+
+const TURN_STATE = "x-codex-turn-state";
+const SESSION_HEADERS = ["session-id", "thread-id", "x-client-request-id", "x-codex-window-id", TURN_STATE];
+
+export function sessionHeaders(inbound: IncomingHttpHeaders): Record<string, string> {
+  return Object.fromEntries(
+    SESSION_HEADERS.flatMap((name) => {
+      const value = inbound[name];
+      return typeof value === "string" ? [[name, value]] : [];
+    }),
+  );
 }
 
 export async function openAiAccessToken(tokens: TokenProvider): Promise<string> {
@@ -27,12 +45,14 @@ export async function openResponseStream(
   body: Record<string, unknown>,
   upstream: OpenAiUpstream,
   signal: AbortSignal,
-): Promise<AsyncGenerator<ResponseEvent>> {
+  session: Record<string, string> = {},
+): Promise<ResponseStream> {
   const accessToken = await openAiAccessToken(upstream.tokens);
   const response = await upstream.http.send(
     new Request(`${OPENAI_API_URL}/responses`, {
       method: "POST",
       headers: {
+        ...session,
         authorization: `Bearer ${accessToken}`,
         "content-type": "application/json",
         accept: "text/event-stream",
@@ -51,7 +71,8 @@ export async function openResponseStream(
     opening.push(next.value);
     if (!isPreamble(next.value)) break;
   }
-  return resume(opening, events);
+  const turnState = response.headers.get(TURN_STATE);
+  return { events: resume(opening, events), sessionHeaders: turnState ? { [TURN_STATE]: turnState } : {} };
 }
 
 async function* resume(

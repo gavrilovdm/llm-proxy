@@ -13,7 +13,7 @@ import { resolveOpenAiModel, toModelEntries, type ModelEntry } from "./models.js
 import { NativeResponse } from "./native-response.js";
 import { prepareResponsesRequest, type PreparedRequest } from "./responses-request.js";
 import { prepareSearchRequest, searchOutput } from "./search-request.js";
-import { openAiAccessToken, openResponseStream, type OpenAiUpstream } from "./stream.js";
+import { openAiAccessToken, openResponseStream, sessionHeaders, type OpenAiUpstream } from "./stream.js";
 
 const MODEL_LIST_TIMEOUT_MS = 5_000;
 
@@ -38,6 +38,7 @@ interface Call {
   model: string;
   stream: boolean;
   messages: unknown;
+  session?: Record<string, string>;
   prepare(): PreparedRequest;
   reply(): Reply;
 }
@@ -73,6 +74,7 @@ export async function forwardResponses(
       model: typeof native.model === "string" ? native.model : "unknown",
       stream: native.stream === true,
       messages: native.input,
+      session: sessionHeaders(request.headers),
       prepare: () => prepareResponsesRequest(native),
       reply: nativeReply,
     },
@@ -145,13 +147,16 @@ async function forwardCall(
     context,
   );
   const reply = call.reply();
+  let answerHeaders: Record<string, string> = {};
 
   try {
     const { body, dropped } = prepare(call);
     if (dropped.length) context.logger.info(`dropped model=${call.model} parameters=${dropped.join(",")}`);
-    for await (const event of await openResponseStream(body, context, controller.signal)) {
+    const upstream = await openResponseStream(body, context, controller.signal, call.session);
+    answerHeaders = upstream.sessionHeaders;
+    for await (const event of upstream.events) {
       const frames = reply.frames(event);
-      if (call.stream) writeFrames(response, frames);
+      if (call.stream) writeFrames(response, frames, answerHeaders);
     }
   } catch (error) {
     const failure = error instanceof OpenAiFailure ? error : null;
@@ -172,7 +177,7 @@ async function forwardCall(
   }
 
   if (call.stream) response.end(reply.closing);
-  else writeJson(response, 200, reply.body());
+  else writeJson(response, 200, reply.body(), answerHeaders);
   record.succeed(reply.usage, reply.text);
 }
 
@@ -231,10 +236,11 @@ function nativeReply(toBody: (native: NativeResponse) => unknown = (native) => n
   };
 }
 
-function writeFrames(response: ServerResponse, frames: string[]): void {
+function writeFrames(response: ServerResponse, frames: string[], headers: Record<string, string>): void {
   if (!frames.length) return;
   if (!response.headersSent) {
     response.writeHead(200, {
+      ...headers,
       "content-type": "text/event-stream",
       "cache-control": "no-cache",
       connection: "keep-alive",
@@ -248,15 +254,15 @@ function writeFailure(response: ServerResponse, failure: OpenAiFailure, reply: R
     response.end(reply.errorFrame(failure));
     return;
   }
-  writeJson(response, failure.status, { error: failure.body }, failure.retryAfter);
+  writeJson(response, failure.status, { error: failure.body }, failure.retryAfter ? { "retry-after": failure.retryAfter } : {});
 }
 
-function writeJson(response: ServerResponse, status: number, payload: unknown, retryAfter?: string | null): void {
+function writeJson(response: ServerResponse, status: number, payload: unknown, headers: Record<string, string>): void {
   const body = JSON.stringify(payload);
   response.writeHead(status, {
+    ...headers,
     "content-type": "application/json",
     "content-length": Buffer.byteLength(body),
-    ...(retryAfter ? { "retry-after": retryAfter } : {}),
   });
   response.end(body);
 }
