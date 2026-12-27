@@ -217,6 +217,17 @@ describe("the classifier", () => {
     expect(own(late.records)).toMatchObject([{ ok: false, error: "AbortError", classifier: "on" }]);
     await closeProxies();
 
+    const stuckToken = { calls: 0 };
+    const stuck = await startProxy({
+      router: { config: config("on"), wait: now },
+      claudeTokens: { getAccessToken: () => (stuckToken.calls++ ? Promise.resolve("token") : new Promise<string>(() => {})) },
+      handler: () => claudeMessage("answer"),
+    });
+    await stuck.chat({ model: "auto/tiered" });
+    await vi.waitFor(() => expect(own(stuck.records)).toHaveLength(1));
+    expect(own(stuck.records)).toMatchObject([{ ok: false, error: "AbortError", classifier: "on" }]);
+    await closeProxies();
+
     const viaOpenAi = await startProxy({
       router: {
         config: parseRouterConfig({

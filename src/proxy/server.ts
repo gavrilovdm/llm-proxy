@@ -641,9 +641,10 @@ function askFor(request: IncomingMessage, options: ProxyServerOptions, http: Htt
       options,
     );
     try {
-      const answer = viaOpenAi
-        ? await askOpenAi(model, chat, signal, openAi)
-        : await askClaude(model, chat, signal, request, options, http, router);
+      const call = viaOpenAi
+        ? askOpenAi(model, chat, signal, openAi)
+        : askClaude(model, chat, signal, request, options, http, router);
+      const answer = await Promise.race([call, rejectOnAbort(signal)]);
       const rating = parseRating(answer.text);
       record.succeed(answer.usage, answer.text, { tier: tierOf(rating), ...(rating ? { rating } : {}) });
       return rating;
@@ -654,6 +655,12 @@ function askFor(request: IncomingMessage, options: ProxyServerOptions, http: Htt
       throw error;
     }
   };
+}
+
+function rejectOnAbort(signal: AbortSignal): Promise<never> {
+  return new Promise((_resolve, reject) => {
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+  });
 }
 
 async function askOpenAi(model: string, chat: ChatRequest, signal: AbortSignal, openAi: ForwardContext): Promise<ClassifierAnswer> {
