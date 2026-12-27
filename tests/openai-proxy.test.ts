@@ -311,6 +311,7 @@ describe("two subscriptions behind one proxy", () => {
     expect(await ask({ handler: () => jsonResponse({ error: { message: "Too many requests." } }, 429) })).toBe(429);
     expect(await ask({ handler: () => jsonResponse({}) })).toBe(502);
     expect(await ask({ handler: () => jsonResponse({ models: [] }) })).toBe(502);
+    expect(await ask({ handler: () => jsonResponse({ models: [{}] }) })).toBe(502);
     expect(await ask({ openAiTokens: refusing(new OAuthError("Not signed in.", "login_required")) })).toBe(401);
     expect(await ask({ openAiTokens: refusing(new OAuthError("Try later.", "temporarily_unavailable")) })).toBe(503);
     expect(await ask({ openAiTokens: { getAccessToken: () => new Promise(() => {}) } })).toBe(502);

@@ -110,7 +110,7 @@ export async function listOpenAiModels(upstream: OpenAiUpstream): Promise<ModelE
 
 export async function codexCatalog(upstream: OpenAiUpstream): Promise<ModelCatalog> {
   const catalog = await fetchCatalog(upstream);
-  if (!Array.isArray(catalog.models) || !catalog.models.length) throw new Error("OpenAI answered without a list of models.");
+  if (!Array.isArray(catalog.models) || !catalog.models.some((model) => model?.slug)) throw new Error("OpenAI answered without a list of models.");
   return toCodexCatalog(catalog);
 }
 
