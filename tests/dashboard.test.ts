@@ -151,4 +151,33 @@ describe("summarize", () => {
     const summary = summarize([record({ at: now - 48 * HOUR })], now - 24 * HOUR, now);
     expect(summary.totals.calls).toBe(0);
   });
+
+  it("R20 the dashboard sums up the routing", () => {
+    const at = now - 10;
+    const rated = { at, model: "claude-haiku-5-5", classifier: "shadow", profile: "coding", input: 7 } as const;
+    const summary = summarize(
+      [
+        record({ at, model: "gpt-6.2-sol", profile: "coding", tier: "standard" }),
+        record({ at, model: "gpt-6.2-sol", profile: "coding", tier: "standard", ok: false, error: "429" }),
+        record({ at, model: "claude-opus-5-6", profile: "coding", tier: "standard", skipped: ["gpt-6.2-sol"] }),
+        record({ at, model: "gpt-6-luna", profile: "simple" }),
+        record({ at, model: "gpt-6-luna" }),
+        record({ ...rated, tier: "high", rating: { complexity: "high", risk: "low" } }),
+        record({ ...rated, tier: "standard", rating: { complexity: "low", risk: "low" } }),
+        record({ ...rated, tier: "standard" }),
+        record({ ...rated, ok: false, error: "500", input: 0 }),
+      ],
+      now - 24 * HOUR,
+      now,
+    );
+
+    expect(summary.routing.map((row) => [row.profile, row.tier, row.model, row.calls, row.errors, row.afterSkip])).toEqual([
+      ["coding", "standard", "gpt-6.2-sol", 2, 1, 0],
+      ["coding", "standard", "claude-opus-5-6", 1, 0, 1],
+      ["simple", null, "gpt-6-luna", 1, 0, 0],
+    ]);
+    expect(summary.classifier).toMatchObject([{ profile: "coding", mode: "shadow", calls: 4, errors: 1, high: 1, unrated: 1, input: 21 }]);
+    expect(summary.totals.calls).toBe(9);
+    expect(summary.breakdown.find((row) => row.model === "claude-haiku-5-5")?.calls).toBe(4);
+  });
 });

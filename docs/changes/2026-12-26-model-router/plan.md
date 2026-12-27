@@ -14,11 +14,13 @@ Spec: [spec.md](spec.md)
 - `src/cli.ts` — `start` reads `~/.llm-proxy/router.json` (R8)
 - `src/proxy/headers.ts` — the project name check that `/v1/route` shares with the header (R13)
 - `src/openai/forward.ts` — the fallback hook and cooldowns on the OpenAI call path (R3, R4, R5)
-- `src/proxy/call-record.ts`, `src/proxy/telemetry.ts`, `src/ports.ts` — the profile in the usage journal entry (R15)
+- `src/proxy/call-record.ts`, `src/proxy/telemetry.ts`, `src/ports.ts` — the profile, tier and skipped models in the usage journal entry, the classifier's own entry (R15, R19)
 - `tests/router.test.ts`, `tests/router-config.test.ts`, `tests/router-classifier.test.ts`, `tests/route-endpoint.test.ts`, `tests/router-stream.test.ts`, `tests/support/router.ts`, `tests/support/openai-proxy.ts` — the tests below and their stubs
 - `tests/openai-proxy.test.ts` — the model list test that R9 rewrites
+- `src/dashboard/aggregate.ts`, `src/dashboard/page.ts` — the routing and classifier tables, the route of a recent call (R20)
+- `tests/dashboard.test.ts` — the summary (R20)
 - `README.md`, `AGENTS.md` — profiles, fallback, the classifier, the routes
-- `package.json`, `package-lock.json` — version 0.8.0
+- `package.json`, `package-lock.json` — version 0.8.0, then 0.9.0 with the amendment of 2026-12-28
 - `docs/changes/2026-12-26-model-router/*.md` — these artifacts
 
 ## Order of work
@@ -27,15 +29,17 @@ Spec: [spec.md](spec.md)
 2. The fallback hook in both call paths; explicit models keep their path when no hook is given.
 3. `auto/<profile>` in the server, then the classifier, then the routes.
 4. The held Claude stream and the effort for Claude.
-5. Documentation and the version. The whole test suite, `tests/consumer-contracts.test.ts` unchanged.
+5. The amendment of 2026-12-28: the journal fields, the classifier's entry, the dashboard.
+6. Documentation and the version. The whole test suite, `tests/consumer-contracts.test.ts` unchanged.
 
 ## Tests that prove it
 
 - `tests/router.test.ts` → R1, R2, R3, R4, R5, R6, R7, R9, R15, R16
 - `tests/router-config.test.ts` → R8
-- `tests/router-classifier.test.ts` → R10, R11, R12
+- `tests/router-classifier.test.ts` → R10, R11, R12, R19
 - `tests/route-endpoint.test.ts` → R13, R14
 - `tests/router-stream.test.ts` → R17, R18
+- `tests/dashboard.test.ts` → R20
 - `tests/consumer-contracts.test.ts` passes unchanged (R7)
 
 ## Riskiest step
@@ -51,3 +55,4 @@ The fallback hook in `forwardCall` and `forwardOpenAiChatCompletion`: every cons
 ## Departures
 
 - Cooldowns are kept per model for a 429, as the spec's amendment of 2026-12-27 records; the rest of the plan is unchanged.
+- The journal fields of the route, the classifier's own entry and the dashboard tables came after the release, with the spec's amendment of 2026-12-28 (R15, R19, R20).

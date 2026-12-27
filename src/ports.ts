@@ -101,13 +101,29 @@ export interface Logger {
   error(message: string): void;
 }
 
+export type Tier = "standard" | "high";
+export type Complexity = "low" | "medium" | "high";
+export type Risk = "low" | "high";
+
+export interface Rating {
+  complexity: Complexity;
+  risk: Risk;
+}
+
+export interface RouteNote {
+  profile?: string;
+  tier?: Tier;
+  skipped?: string[];
+  classifier?: "shadow" | "on";
+  rating?: Rating;
+}
+
 /** One OpenAI-format chat call, as the dashboard sees it. */
-export interface UsageRecord {
+export interface UsageRecord extends RouteNote {
   /** Epoch millis when the call finished. */
   at: number;
   project: string;
   model: string;
-  profile?: string;
   stream: boolean;
   ok: boolean;
   /** Upstream status or error name when `ok` is false. */

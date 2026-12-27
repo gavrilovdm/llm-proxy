@@ -11,7 +11,23 @@ export interface UsageSummary {
   /** Token totals per time bucket and project, for the chart. */
   buckets: { start: number; byProject: Record<string, { input: number; output: number; calls: number }> }[];
   projects: string[];
+  routing: RoutingRow[];
+  classifier: ClassifierRow[];
   recent: UsageRecord[];
+}
+
+export interface RoutingRow extends Totals {
+  profile: string;
+  tier: string | null;
+  model: string;
+  afterSkip: number;
+}
+
+export interface ClassifierRow extends Totals {
+  profile: string;
+  mode: string;
+  high: number;
+  unrated: number;
 }
 
 export interface Totals {
@@ -46,15 +62,8 @@ export function summarize(records: UsageRecord[], from: number, to: number): Usa
     cell.calls += 1;
   }
 
-  const groups = new Map<string, { project: string; model: string; rows: UsageRecord[] }>();
-  for (const r of inRange) {
-    const key = JSON.stringify([r.project, r.model]);
-    const group = groups.get(key) ?? { project: r.project, model: r.model, rows: [] };
-    group.rows.push(r);
-    groups.set(key, group);
-  }
-  const breakdown = [...groups.values()]
-    .map(({ project, model, rows }) => ({ project, model, ...totals(rows) }))
+  const breakdown = groupBy(inRange, (r) => ({ project: r.project, model: r.model }))
+    .map(({ key, rows }) => ({ ...key, ...totals(rows) }))
     .sort((a, b) => b.input + b.output - (a.input + a.output));
 
   const projectTokens = new Map<string, number>();
@@ -70,8 +79,40 @@ export function summarize(records: UsageRecord[], from: number, to: number): Usa
     breakdown,
     buckets,
     projects: [...projectTokens.entries()].sort((a, b) => b[1] - a[1]).map(([p]) => p),
+    routing: routingRows(inRange),
+    classifier: classifierRows(inRange),
     recent: inRange.slice(-RECENT).reverse(),
   };
+}
+
+function routingRows(records: UsageRecord[]): RoutingRow[] {
+  const routed = records.filter((r) => r.profile !== undefined && !r.classifier);
+  return groupBy(routed, (r) => ({ profile: r.profile ?? "", tier: r.tier ?? null, model: r.model }))
+    .map(({ key, rows }) => ({ ...key, ...totals(rows), afterSkip: rows.filter((r) => r.skipped?.length).length }))
+    .sort((a, b) => a.profile.localeCompare(b.profile) || b.calls - a.calls);
+}
+
+function classifierRows(records: UsageRecord[]): ClassifierRow[] {
+  return groupBy(records.filter((r) => r.classifier), (r) => ({ profile: r.profile ?? "", mode: r.classifier ?? "" }))
+    .map(({ key, rows }) => ({
+      ...key,
+      ...totals(rows),
+      high: rows.filter((r) => r.tier === "high").length,
+      unrated: rows.filter((r) => r.ok && !r.rating).length,
+    }))
+    .sort((a, b) => a.profile.localeCompare(b.profile) || a.mode.localeCompare(b.mode));
+}
+
+function groupBy<K>(records: UsageRecord[], keyOf: (r: UsageRecord) => K): { key: K; rows: UsageRecord[] }[] {
+  const groups = new Map<string, { key: K; rows: UsageRecord[] }>();
+  for (const r of records) {
+    const key = keyOf(r);
+    const id = JSON.stringify(key);
+    const group = groups.get(id) ?? { key, rows: [] };
+    group.rows.push(r);
+    groups.set(id, group);
+  }
+  return [...groups.values()];
 }
 
 function totals(rows: UsageRecord[]): Totals {
