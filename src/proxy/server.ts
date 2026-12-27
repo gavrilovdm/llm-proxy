@@ -606,7 +606,8 @@ function askFor(request: IncomingMessage, options: ProxyServerOptions, http: Htt
     if (isOpenAiModel(model)) {
       const translator = new ChatTranslator(model, { json: true, includeUsage: false });
       try {
-        for await (const event of await openResponseStream(prepareChatRequest(chat).body, openAi, signal)) translator.accept(event);
+        const { events } = await openResponseStream(prepareChatRequest(chat).body, openAi, signal);
+        for await (const event of events) translator.accept(event);
       } catch (error) {
         if (error instanceof OpenAiFailure) openAi.observe?.({ status: error.status, retryAfter: error.retryAfter, usageLimit: isUsageLimit(error), model });
         throw error;
