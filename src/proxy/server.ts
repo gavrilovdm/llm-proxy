@@ -22,7 +22,7 @@ import { VERSION } from "../version.js";
 import { startCallRecord } from "./call-record.js";
 import type { ChatRequest } from "../openai/chat-request.js";
 import { OpenAiFailure } from "../openai/failure.js";
-import { forwardChat, forwardResponses, forwardSearch, isUsageLimit, listOpenAiModels, type ForwardContext } from "../openai/forward.js";
+import { codexCatalog, forwardChat, forwardResponses, forwardSearch, isUsageLimit, listOpenAiModels, type ForwardContext } from "../openai/forward.js";
 import { isOpenAiModel, type ModelEntry } from "../openai/models.js";
 import { lastUserText, type Ask } from "../router/classifier.js";
 import type { Failure, Provider } from "../router/cooldowns.js";
@@ -230,6 +230,10 @@ async function forward(
   }
 
   if (method.toUpperCase() === "GET" && isOpenAiModelsPath(url.pathname)) {
+    if (url.searchParams.has("client_version")) {
+      await forwardCodexCatalog(response, openAi);
+      return;
+    }
     await forwardModelList(request, response, options, http, openAi, router);
     return;
   }
@@ -645,6 +649,16 @@ function completionText(completion: unknown): string {
   return typeof content === "string" ? content : "";
 }
 
+async function forwardCodexCatalog(response: ServerResponse, openAi: ForwardContext): Promise<void> {
+  try {
+    writeJson(response, 200, await codexCatalog(openAi));
+  } catch (error) {
+    openAi.logger.warn(`OpenAI models unavailable: ${describe(error)}`);
+    const failure = error instanceof OpenAiFailure ? error : new OpenAiFailure(502, { message: "OpenAI's model list is unavailable." });
+    writeJson(response, failure.status, { error: failure.body }, failure.retryAfter ? { "retry-after": failure.retryAfter } : {});
+  }
+}
+
 /**
  * The upstream model list plus our aliases.
  *
@@ -661,7 +675,7 @@ async function forwardModelList(
 ): Promise<void> {
   const profiles = router.profileNames().map((name) => ({ id: `auto/${name}`, object: "model", owned_by: "llm-proxy", display_name: `profile ${name}` }));
   const openAiModels = listOpenAiModels(openAi).catch((error: unknown): ModelEntry[] => {
-    if (!(error instanceof OpenAiFailure && error.status === 401)) options.logger.warn(`OpenAI models unavailable: ${describe(error)}`);
+    if (!(error instanceof OpenAiFailure && error.body.code === "login_required")) options.logger.warn(`OpenAI models unavailable: ${describe(error)}`);
     return [];
   });
   const claude = await fetchClaudeModels(request, options, http).catch((error: unknown) => ({ error }));
