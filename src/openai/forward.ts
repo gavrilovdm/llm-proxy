@@ -8,8 +8,8 @@ import { prepareChatRequest, wantsJson, type ChatRequest } from "./chat-request.
 import { ChatTranslator } from "./chat-response.js";
 import { OPENAI_API_URL } from "./endpoints.js";
 import type { ResponseEvent } from "./events.js";
-import { invalidRequest, OpenAiFailure } from "./failure.js";
-import { resolveOpenAiModel, toModelEntries, type ModelEntry } from "./models.js";
+import { failureFromResponse, invalidRequest, OpenAiFailure } from "./failure.js";
+import { isOpenAiModel, resolveOpenAiModel, toCodexCatalog, toModelEntries, type ModelCatalog, type ModelEntry } from "./models.js";
 import { NativeResponse } from "./native-response.js";
 import { prepareResponsesRequest, type PreparedRequest } from "./responses-request.js";
 import { prepareSearchRequest, searchOutput } from "./search-request.js";
@@ -105,6 +105,16 @@ export async function forwardSearch(
 }
 
 export async function listOpenAiModels(upstream: OpenAiUpstream): Promise<ModelEntry[]> {
+  return toModelEntries(await fetchCatalog(upstream));
+}
+
+export async function codexCatalog(upstream: OpenAiUpstream): Promise<ModelCatalog> {
+  const catalog = await fetchCatalog(upstream);
+  if (!Array.isArray(catalog.models) || !catalog.models.some((model) => isOpenAiModel(model?.slug))) throw new Error("OpenAI answered without a list of models.");
+  return toCodexCatalog(catalog);
+}
+
+async function fetchCatalog(upstream: OpenAiUpstream): Promise<ModelCatalog> {
   const deadline = AbortSignal.timeout(MODEL_LIST_TIMEOUT_MS);
   const expired = new Promise<never>((_resolve, reject) => {
     deadline.addEventListener("abort", () => reject(deadline.reason));
@@ -112,7 +122,7 @@ export async function listOpenAiModels(upstream: OpenAiUpstream): Promise<ModelE
   return Promise.race([fetchModels(upstream, deadline), expired]);
 }
 
-async function fetchModels(upstream: OpenAiUpstream, signal: AbortSignal): Promise<ModelEntry[]> {
+async function fetchModels(upstream: OpenAiUpstream, signal: AbortSignal): Promise<ModelCatalog> {
   const accessToken = await openAiAccessToken(upstream.tokens);
   const response = await upstream.http.send(
     new Request(`${OPENAI_API_URL}/models`, {
@@ -120,8 +130,8 @@ async function fetchModels(upstream: OpenAiUpstream, signal: AbortSignal): Promi
       signal,
     }),
   );
-  if (!response.ok) throw new Error(`OpenAI answered HTTP ${response.status} to the model list.`);
-  return toModelEntries((await response.json()) as Parameters<typeof toModelEntries>[0]);
+  if (!response.ok) throw await failureFromResponse(response);
+  return (await response.json()) as ModelCatalog;
 }
 
 async function forwardCall(

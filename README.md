@@ -242,6 +242,10 @@ later sign-in to Claude. The session lives in
   proxy as a model provider. Set `supports_standalone_web_search = true` in the
   provider's entry of its config. Each search is one more model call on your plan.
   Screenshots and image results are not available.
+- **Codex models and subagents:** Codex asks for `/v1/models?client_version=…` and
+  gets OpenAI's own catalog. The proxy changes one field in it: subagents work
+  through function calls (`multi_agent_version: v1`), because this access refuses
+  the `agent_message` items of the newer kinds.
 - **Ignored parameters:** this access refuses `temperature`, `top_p`,
   `max_tokens` and similar, so the proxy drops them and logs their names. The
   length of an answer cannot be capped.

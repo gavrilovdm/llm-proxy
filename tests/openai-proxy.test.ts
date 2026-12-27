@@ -254,7 +254,7 @@ describe("two subscriptions behind one proxy", () => {
     await vi.waitFor(() => expect(records).toMatchObject([{ ok: false }]));
   });
 
-  it("R23 merges both model lists and survives one failing", async () => {
+  it("R4 merges both model lists and survives one failing", async () => {
     const catalog = {
       models: [
         { slug: "gpt-6.2-sol", display_name: "GPT-6.2 Sol", visibility: "list" },
@@ -279,6 +279,43 @@ describe("two subscriptions behind one proxy", () => {
     expect(await list("openai")).toEqual(claude);
     expect(await list("claude")).toEqual(["gpt-6.2-sol", "cpxsol"]);
   });
+
+  it("R1 R2 gives Codex OpenAI's own catalog, with subagents that a ChatGPT plan accepts", async () => {
+    const catalog = {
+      models: [
+        { slug: "gpt-6.2-sol", visibility: "list", multi_agent_version: "v2", context_window: 500000 },
+        { slug: "gpt-next", visibility: "list", multi_agent_version: "v3" },
+        { slug: "gpt-5.6-luna", visibility: "hide", multi_agent_version: "v1" },
+        { slug: "gpt-quiet", visibility: "list", multi_agent_version: "disabled" },
+        { slug: "gpt-5.5", visibility: "list", multi_agent_version: null },
+      ],
+    };
+    const { send, http } = await startProxy({ handler: () => jsonResponse(catalog) });
+    const response = await send("/v1/models?client_version=0.180.0");
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      models: catalog.models.map((model, index) => (index < 2 ? { ...model, multi_agent_version: "v1" } : model)),
+    });
+    expect(http.requests.map((request) => request.url)).toEqual(["https://api.openai.com/v1/models"]);
+  });
+
+  it("R3 never gives Codex an empty catalog as a success", async () => {
+    const ask = async (overrides: Parameters<typeof startProxy>[0]) => {
+      const { send, lines } = await startProxy(overrides);
+      const response = await send("/v1/models?client_version=0.180.0");
+      expect((await response.json()).error.message).toEqual(expect.any(String));
+      expect(lines.filter((line) => line.startsWith("OpenAI models unavailable"))).toHaveLength(1);
+      return response.status;
+    };
+    const refusing = (error: Error): TokenProvider => ({ getAccessToken: () => Promise.reject(error) });
+    expect(await ask({ handler: () => jsonResponse({ error: { message: "Too many requests." } }, 429) })).toBe(429);
+    expect(await ask({ handler: () => jsonResponse({}) })).toBe(502);
+    expect(await ask({ handler: () => jsonResponse({ models: [] }) })).toBe(502);
+    expect(await ask({ handler: () => jsonResponse({ models: [{}, { slug: 42 }] }) })).toBe(502);
+    expect(await ask({ openAiTokens: refusing(new OAuthError("Not signed in.", "login_required")) })).toBe(401);
+    expect(await ask({ openAiTokens: refusing(new OAuthError("Try later.", "temporarily_unavailable")) })).toBe(503);
+    expect(await ask({ openAiTokens: { getAccessToken: () => new Promise(() => {}) } })).toBe(502);
+  }, 8_000);
 
   it("logs why the Claude models are missing, but not a missing sign-in", async () => {
     const gptOnly = { models: [{ slug: "gpt-6-luna", visibility: "list" }] };
