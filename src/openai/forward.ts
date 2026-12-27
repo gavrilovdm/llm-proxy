@@ -9,7 +9,7 @@ import { ChatTranslator } from "./chat-response.js";
 import { OPENAI_API_URL } from "./endpoints.js";
 import type { ResponseEvent } from "./events.js";
 import { failureFromResponse, invalidRequest, OpenAiFailure } from "./failure.js";
-import { resolveOpenAiModel, toCodexCatalog, toModelEntries, type ModelCatalog, type ModelEntry } from "./models.js";
+import { isOpenAiModel, resolveOpenAiModel, toCodexCatalog, toModelEntries, type ModelCatalog, type ModelEntry } from "./models.js";
 import { NativeResponse } from "./native-response.js";
 import { prepareResponsesRequest, type PreparedRequest } from "./responses-request.js";
 import { prepareSearchRequest, searchOutput } from "./search-request.js";
@@ -110,7 +110,7 @@ export async function listOpenAiModels(upstream: OpenAiUpstream): Promise<ModelE
 
 export async function codexCatalog(upstream: OpenAiUpstream): Promise<ModelCatalog> {
   const catalog = await fetchCatalog(upstream);
-  if (!Array.isArray(catalog.models) || !catalog.models.some((model) => model?.slug)) throw new Error("OpenAI answered without a list of models.");
+  if (!Array.isArray(catalog.models) || !catalog.models.some((model) => isOpenAiModel(model?.slug))) throw new Error("OpenAI answered without a list of models.");
   return toCodexCatalog(catalog);
 }
 
