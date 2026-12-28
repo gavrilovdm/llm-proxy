@@ -34,6 +34,9 @@ jobs:
             echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Drop a link at the trusted path
+        run: if [ -L .review-base ]; then unlink .review-base; fi
+
       - name: Take the thread check from the default branch
         if: steps.scope.outputs.skip != 'true'
         uses: actions/checkout@v4
@@ -84,6 +87,9 @@ jobs:
       pull-requests: read
       issues: read
     steps:
+      - name: Drop a link at the trusted path
+        run: if [ -L .review-findings ]; then unlink .review-findings; fi
+
       - name: Take the findings check from the default branch
         uses: actions/checkout@v4
         with:

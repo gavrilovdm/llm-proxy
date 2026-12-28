@@ -230,8 +230,8 @@ def _run_entry(gh, repo, run, titles, since):
     summaries = [_run_record(gh, repo, run["id"], role) for role in llm]
     failures = [s["failure"] for s in summaries if s and s["failure"]]
     return {**entry, "roles": llm, "failure": failures[0] if failures else None,
-            "cost": round(sum(s["cost_usd"] for s in summaries if s), 4) if with_cost else None,
-            "cost_unknown": summaries.count(None)}
+            "cost": round(sum(s["cost_usd"] or 0 for s in summaries if s), 4) if with_cost else None,
+            "cost_unknown": summaries.count(None) + sum(s.get("cost_unknown", 0) for s in summaries if s)}
 
 
 def _list_runs(gh, repo, start, end):

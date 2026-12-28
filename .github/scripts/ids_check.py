@@ -4,6 +4,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 LEGACY_FOLDERS = ("2026-12-04-role-agents", "2026-12-06-role-comments-structure", "2026-12-06-role-run-count")
 CHANGES = "docs/changes/"
@@ -13,12 +14,18 @@ DEFINITION = re.compile(r"\b(?:def|func|fn)\s+([A-Za-z_]\w*)")
 TITLE_CALL = re.compile(r"(?<![.\w])(?:it|test)(?:\.(?:only|skip|todo))?\(\s*(['\"`])(.*?)\1")
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)[\s#:]*$")
 FENCE = re.compile(r"^\s*(```|~~~)")
+CODE_FENCE = re.compile(r"(?:[\s>]|[-*+]\s|\d+[.)]\s)*(?:```|~~~)")
+HTML = re.compile(r"<[/!?a-zA-Z]")
 SPAN = re.compile(r"(`+)(.+?)\1")
 BARE_TEST = re.compile(r"test_\w+")
 QUALIFIED_TEST = re.compile(r"(?:[\w./-]+::)*(?:\w+\.)*(test_\w+)(?:\(\))?")
 TEST_LIKE = re.compile(r"\btest_\w+\b(?!\.\w|/)|(?<![.\w])(?:it|test)(?:\.\w+)*\(")
 LIST_ITEM = re.compile(r"^(\s*)(?:[-*+]|\d+[.)])\s+(.*)$")
 CRITERION = re.compile(r"[*_]*(R\d[^:`]*)")
+CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
+MARK = "No permanent test:"
+MARKED_ITEM = re.compile(r"- (R\d+(?:, R\d+)*):")
+MARK_BODY = re.compile(r"\s*(.+?)\.\s+Checked by:\s*(.+)\.")
 SCRIPT_EXTENSIONS = "js|jsx|ts|tsx|mjs|cjs"
 TEST_FILE = re.compile(
     rf"(^|/)(test_[^/]*\.py|[^/]*_test\.py|[^/]*_test\.go|[^/]*\.rs|[^/]*\.(test|spec)\.({SCRIPT_EXTENSIONS}))$"
@@ -28,6 +35,17 @@ TEST_FILE = re.compile(
 
 class UsageError(Exception):
     pass
+
+
+class Mark(NamedTuple):
+    reason: str
+    checked_by: str
+
+
+class SpecMarks(NamedTuple):
+    marks: dict[int, Mark]
+    faults: list[str]
+    test_lines: list[str]
 
 
 def git_names(base: str, *flags: str) -> list[str]:
@@ -100,13 +118,8 @@ def merge_base(base: str) -> str:
     return result.stdout.strip()
 
 
-def ids_needing_tests(ids: list[int], spec: str, base: str, spec_path: Path, plan_path: Path) -> set[int]:
-    accepted_plan = base_text(base, plan_path)
-    accepted_spec = base_text(base, spec_path)
-    if accepted_plan is None or accepted_spec is None:
-        return set(ids)
-    before, now = requirement_texts(accepted_spec), requirement_texts(spec)
-    if before == now:
+def ids_needing_tests(ids: list[int], accepted_plan: str | None, before: dict[int, str], now: dict[int, str]) -> set[int]:
+    if accepted_plan is None or not before or before == now:
         return set(ids)
     changed = {n for n in ids if now.get(n) != before.get(n)}
     return changed | (section_ids(accepted_plan, "## later pr") & set(ids))
@@ -171,8 +184,17 @@ def headings(lines: list[str]) -> list[tuple[int, int, str] | None]:
     return found
 
 
+def without_comments(text: str) -> str:
+    return re.sub(r"<!--.*?-->", "", text, flags=re.S)
+
+
+def lines_before(text: str, title: str) -> list[str]:
+    lines = without_comments(text).splitlines()
+    return lines[: next((i for i, line in enumerate(lines) if (m := HEADING.match(line)) and m.group(2).lower() == title), len(lines))]
+
+
 def section(text: str, title: str) -> list[str] | None:
-    lines = re.sub(r"<!--.*?-->", "", text, flags=re.S).splitlines()
+    lines = without_comments(text).splitlines()
     marks = headings(lines)
     for mark in marks:
         if mark and mark[2] == title:
@@ -189,9 +211,9 @@ def tests_in_span(span: str) -> list[tuple[str, set[int]]]:
     return test_names(text)
 
 
-def named_tests(spec: str) -> dict[int, list[str]]:
+def _named_tests(lines: list[str]) -> dict[int, list[str]]:
     named: dict[int, list[str]] = {}
-    for line in section(spec, "acceptance criteria") or []:
+    for line in lines:
         for _, span in SPAN.findall(line):
             for name, cited in tests_in_span(span):
                 for n in cited:
@@ -200,15 +222,20 @@ def named_tests(spec: str) -> dict[int, list[str]]:
     return named
 
 
-def uncited_tests(spec: str) -> list[tuple[str, list[int]]]:
+def criterion_ids(item: re.Match | None) -> list[int]:
+    criterion = CRITERION.match(item.group(2)) if item else None
+    return [int(n) for n in TOKEN.findall(criterion.group(1))] if criterion else []
+
+
+def _uncited_tests(lines: list[str]) -> list[tuple[str, list[int]]]:
     found: list[tuple[str, list[int]]] = []
     ids: list[int] = []
     depth = 0
-    for line in section(spec, "acceptance criteria") or []:
+    for line in lines:
         item = LIST_ITEM.match(line)
-        criterion = CRITERION.match(item.group(2)) if item else None
-        if criterion:
-            ids, depth = [int(n) for n in TOKEN.findall(criterion.group(1))], len(item.group(1))
+        owners = criterion_ids(item)
+        if owners:
+            ids, depth = owners, len(item.group(1))
         elif item and len(item.group(1)) <= depth:
             ids = []
         for _, span in SPAN.findall(line):
@@ -218,25 +245,86 @@ def uncited_tests(spec: str) -> list[tuple[str, list[int]]]:
     return found
 
 
+def has_open_backtick(line: str) -> bool:
+    return "\\`" in line or "`" in CODE_SPAN.sub("", line)
+
+
+def without_code(line: str) -> str:
+    return line if has_open_backtick(line) else CODE_SPAN.sub(lambda span: "_" * len(span.group()), line)
+
+
+def read_mark(text: str) -> Mark | None:
+    visible = without_code(text)
+    match = MARK_BODY.fullmatch(visible)
+    if not match or visible.count("Checked by:") != 1:
+        return None
+    mark = Mark(*(text[slice(*match.span(part))].strip() for part in (1, 2)))
+    return mark if all(re.search(r"\w", part) for part in mark) else None
+
+
+def shows_code_or_html(line: str) -> bool:
+    return bool(CODE_FENCE.match(line) or HTML.search(without_code(line)))
+
+
+def read_marks(spec: str) -> SpecMarks:
+    criteria = section(spec, "acceptance criteria") or []
+    beside_code = any(shows_code_or_html(line) for line in lines_before(spec, "acceptance criteria") + criteria)
+    lines, problems, marks, seen = [], [], {}, set()
+    for line in criteria:
+        offset = without_code(line).find(MARK)
+        lines.append(line[:offset] if offset >= 0 else line)
+        if offset < 0:
+            continue
+        item = MARKED_ITEM.match(line)
+        if beside_code:
+            problems.append(f"a {MARK} mark cannot count with a code fence or HTML tag in Acceptance criteria or above it: {line.strip()}")
+            continue
+        if not item:
+            problems.append(f"the mark belongs to no ID under Acceptance criteria, write it as `- R1: {MARK} …`: {line.strip()}")
+            continue
+        mark = None if has_open_backtick(line) else read_mark(line[offset + len(MARK):].rstrip())
+        for n in (int(n) for n in TOKEN.findall(item.group(1))):
+            if n in seen:
+                problems.append(f"R{n} has more than one {MARK} mark")
+                marks.pop(n, None)
+            elif not mark:
+                problems.append(f"R{n} needs a whole mark on one line: {MARK} <reason>. Checked by: <how>. Its backticks come in pairs, none escaped")
+            else:
+                marks[n] = mark
+            seen.add(n)
+    if seen:
+        tested = _named_tests(lines).keys() | {n for _, owners in _uncited_tests(lines) for n in owners}
+        for n in sorted(seen & tested):
+            problems.append(f"R{n} has both a named test and a {MARK} mark")
+            marks.pop(n, None)
+    return SpecMarks(marks, problems, lines)
+
+
+def named_tests(spec: str) -> dict[int, list[str]]:
+    return _named_tests(read_marks(spec).test_lines)
+
+
 def tests_without_id(spec: str) -> dict[int, list[str]]:
     found: dict[int, list[str]] = {}
-    for name, ids in uncited_tests(spec):
+    for name, ids in _uncited_tests(read_marks(spec).test_lines):
         for n in ids:
             found.setdefault(n, []).append(name)
     return found
 
 
 def new_spec_problems(prefix: str, spec: str, ids: list[int]) -> list[str]:
-    problems = []
+    marks, faults, lines = read_marks(spec)
+    problems = [f"{prefix} {fault}" for fault in faults]
     rewrites = section(spec, "tests this change rewrites")
     if rewrites is None or not any(line.strip() for line in rewrites):
         problems.append(f"{prefix} spec.md has no '## Tests this change rewrites' section with a line (write '- none')")
     if section(spec, "acceptance criteria") is None:
         return problems + [f"{prefix} spec.md has no '## Acceptance criteria' section naming a test per requirement"]
-    named = named_tests(spec)
-    problems += [f"{prefix} R{n} has no test named in backticks under Acceptance criteria" for n in ids if n not in named]
+    named = _named_tests(lines)
+    problems += [f"{prefix} R{n} has no test named in backticks under Acceptance criteria"
+                 for n in ids if n not in named and n not in marks]
     problems += [f"{prefix} the test {name} under Acceptance criteria belongs to no ID: start its list item with one, as `- R1:`"
-                 for name, owners in uncited_tests(spec) if not owners]
+                 for name, owners in _uncited_tests(lines) if not owners]
     return problems
 
 
@@ -248,10 +336,20 @@ def check_folder(folder: str, tests: list[tuple[int, str, str]] | None, base: st
         return []
     if not spec_exists:
         return [f"{prefix} plan.md has no spec.md next to it"]
-    ids, duplicates = spec_ids(read(spec_path))
+    spec = read(spec_path)
+    ids, duplicates = spec_ids(spec)
     if not ids:
         return [f"{prefix} spec.md has no ID under ## Requirements"]
-    problems = new_spec_problems(prefix, read(spec_path), ids) if base_text(base, spec_path) is None else []
+    accepted_spec = base_text(base, spec_path)
+    marks, faults, _ = read_marks(spec)
+    problems = (new_spec_problems(prefix, spec, ids) if accepted_spec is None
+                else [f"{prefix} {fault}" for fault in faults])
+    before, now = requirement_texts(accepted_spec or ""), requirement_texts(spec)
+    accepted_marks = read_marks(accepted_spec or "").marks
+    if tests is not None:
+        changed_marks = {n for n, mark in marks.items() if accepted_marks.get(n) != mark or before.get(n) != now.get(n)}
+        problems += [f"{prefix} R{n} has a new or changed {MARK} mark or requirement; "
+                     "merge the spec in a PR of its own first" for n in sorted(changed_marks)]
     if not plan_exists:
         return problems
     problems += [f"{prefix} R{n} appears twice in spec.md" for n in duplicates]
@@ -262,8 +360,9 @@ def check_folder(folder: str, tests: list[tuple[int, str, str]] | None, base: st
     if tests is not None:
         cited = {n for n, _, _ in tests}
         other = section_ids(plan, "## later pr", "## earlier pr")
-        required = ids_needing_tests(ids, read(spec_path), base, spec_path, plan_path)
-        problems += [f"{prefix} R{n} is not cited by any changed test name" for n in sorted(required - cited - other)]
+        required = ids_needing_tests(ids, base_text(base, plan_path), before, now) | (accepted_marks.keys() & set(ids))
+        problems += [f"{prefix} R{n} is not cited by any changed test name"
+                     for n in sorted(required - cited - other - marks.keys())]
         problems += [
             f"{prefix} R{n} is cited by {name} ({path}) but spec.md has no R{n}"
             for n, name, path in tests

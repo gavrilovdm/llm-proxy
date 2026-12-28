@@ -95,8 +95,8 @@ def summary_with_models(output):
     models = role_models(output)
     if not models:
         return summary
-    return {**summary, "models": models, "cost_usd": round(sum(m["cost_usd"] for m in models), 6),
-            "minutes": round(sum(m["minutes"] for m in models), 2)}
+    return {**summary, "models": models, "cost_usd": round(sum(m["cost_usd"] or 0 for m in models), 6),
+            "cost_unknown": sum(m["cost_usd"] is None for m in models), "minutes": round(sum(m["minutes"] for m in models), 2)}
 
 
 PUBLIC_LIMIT = re.compile(r"hit your (?:\d+-hour |session |weekly |monthly |usage )?limit\b", re.I)
@@ -178,7 +178,7 @@ def is_attempt(path):
         summary = run_summary(json.loads(path.read_text()))
     except ValueError:
         return False
-    return summary is not None and summary["failure"] != "usage-limit"
+    return summary is not None and summary["failure"] not in ("usage-limit", "unusable", "network")
 
 
 def outcome(path, status):
@@ -210,8 +210,8 @@ def _trace_warning(reason):
 
 
 def llm_ran(job):
-    return any(s["name"].startswith(("Run anthropics/claude-code-action", "Run the launcher")) and s.get("conclusion") not in ("skipped", None)
-               for s in job.get("steps") or [])
+    return any(s["name"].startswith(("Run anthropics/claude-code-action", "Run the launcher", "No model started"))
+               and s.get("conclusion") not in ("skipped", None) for s in job.get("steps") or [])
 
 
 def _hours(start, end):
@@ -223,7 +223,7 @@ def aggregate(issue, prs, runs):
     merged = [p["mergedAt"] for p in prs if p.get("mergedAt")]
     lead = _hours(issue["createdAt"], max(merged)) if merged and all(p.get("mergedAt") for p in prs) else None
     role_runs, cost, turns, minutes = {}, 0.0, 0, 0.0
-    failed = lost = no_record = denials = switches = session_runs = 0
+    failed = lost = no_record = denials = switches = session_runs = unknown = 0
     models, by_provider, outcomes = {}, {}, {}
     for r in runs:
         if r.get("session"):
@@ -238,15 +238,17 @@ def aggregate(issue, prs, runs):
         cost += s["cost_usd"]
         used = s.get("models") or [{"provider": "anthropic", "cost_usd": s["cost_usd"]}]
         switches += len(used) - 1
+        unknown += s.get("cost_unknown", 0)
         for m in used:
-            counts = outcomes.setdefault(m["provider"], {})
+            provider = m["provider"] or "none"
+            counts = outcomes.setdefault(provider, {})
             status = m.get("failure") or ("success" if "failure" in m else "unknown")
             if m.get("reason") == "Codex is not installed":
                 status = "unusable"
             counts[status] = counts.get(status, 0) + 1
-            if status == "unusable":
+            if status == "unusable" and "failure_reason" not in m:
                 continue
-            by_provider[m["provider"]] = by_provider.get(m["provider"], 0) + m["cost_usd"]
+            by_provider[provider] = by_provider.get(provider, 0) + (m["cost_usd"] or 0)
             if m.get("model") and m["model"] not in models.setdefault(r["role"], []):
                 models[r["role"]].append(m["model"])
         turns += s["turns"]
@@ -265,6 +267,7 @@ def aggregate(issue, prs, runs):
         "runs_without_record": no_record,
         "permission_denials": denials,
         "llm_cost_usd": round(cost, 4),
+        "cost_unknown_runs": unknown,
         "cost_by_provider": {name: round(value, 4) for name, value in sorted(by_provider.items())},
         "models": models,
         "provider_outcomes": outcomes,
@@ -355,7 +358,7 @@ def _restore_text(files, role, run_id, run_url, branches=()):
 
 
 def save_unsaved(repo, out):
-    _git(repo, "fetch", "origin")
+    _git(repo, "fetch", "--no-recurse-submodules", "origin")
     out = Path(out)
     written = []
     if uncommitted_changes(repo):
@@ -381,7 +384,7 @@ def save_unsaved(repo, out):
 
 
 def unpublished_commits(repo):
-    _git(repo, "fetch", "origin")
+    _git(repo, "fetch", "--no-recurse-submodules", "origin")
     current = _git(repo, "rev-parse", "--abbrev-ref", "HEAD")
     tips = {(current, _git(repo, "rev-parse", "HEAD"))}
     for line in _git(repo, "for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads").splitlines():
@@ -454,7 +457,8 @@ def session_runs(log, repo, branches):
             continue
         entries = run["entries"]
         found.append({"role": run["role"], "session": True, "conclusion": "failure" if run["failure"] else "success",
-                      "summary": {"cost_usd": sum(e["cost_usd"] for e in entries), "turns": 0,
+                      "summary": {"cost_usd": sum(e["cost_usd"] or 0 for e in entries), "turns": 0,
+                                  "cost_unknown": sum(e["cost_usd"] is None for e in entries),
                                   "minutes": sum(e["minutes"] for e in entries), "lost_subagents": 0,
                                   "permission_denials": 0, "models": entries}})
     return found
