@@ -310,22 +310,16 @@ describe("role workflows in a public repo", () => {
 
   it("check who wrote in the thread right before every model run and stop on outsiders", () => {
     const go = (name: string) => `steps.${name === "implementer" ? "ready" : "attempts"}.outputs.go == 'true'`;
-    const claudeOnly = (name: string) => [go(name)];
-    const launcherFirst = (name: string) => [
-      `${go(name)} && steps.model.outputs.launcher == 'yes'`,
-      `${go(name)} && steps.launcher.outputs.fallback != 'no'`,
-    ];
-    const expected: Record<string, string[]> = {
-      planner: claudeOnly("planner"),
-      implementer: launcherFirst("implementer"),
-      reviewer: claudeOnly("reviewer"),
-      analyst: launcherFirst("analyst"),
-    };
+    const started = (name: string) => `${go(name)} && steps.model.outputs.start != 'no'`;
     for (const name of modelJobs) {
       const all = steps(name);
       const runs = all.flatMap((step, at) => (step.includes(MODEL) || step.includes(`"$MODEL_RUN" ci `) ? [at] : []));
       const conditions = runs.map((at) => all[at]?.match(/^ {8}if: (.*)$/m)?.[1]);
-      expect(conditions, name).toEqual(expected[name]);
+      expect(runs.map((at) => all[at]?.includes(MODEL)), name).toEqual([false, true]);
+      expect(conditions, name).toEqual([
+        `${started(name)} && steps.model.outputs.launcher == 'yes'`,
+        `${started(name)} && steps.model.outputs.launcher != 'yes'`,
+      ]);
       runs.forEach((at, run) => {
         expect(all[at - 1], name).toBe(
           [
@@ -342,16 +336,23 @@ describe("role workflows in a public repo", () => {
   });
 
   it("start the launcher only in a private repo", () => {
+    const routerOffersGpt = `
+import sys
+sys.path.insert(0, ".github/scripts")
+import model_run
+model_run.ask_router = lambda *_: model_run.Route(model_run.Choice("openai", "gpt", "high"), "router")
+sys.exit(model_run.main(sys.argv))
+`;
     const pick = (name: string, isPrivate: boolean) =>
       spawnSync(
         "python3",
-        [".github/scripts/model_run.py", "pick", name, "--private", String(isPrivate), "--output", join(dir, "output.json")],
+        ["-B", "-c", routerOffersGpt, "pick", name, "--private", String(isPrivate), "--output", join(dir, "output.json")],
         { encoding: "utf8" },
-      ).stdout.split("\n")[0];
-    for (const name of ["implementer", "analyst"]) {
+      ).stdout.split("\n");
+    for (const name of modelJobs) {
       expect(job(roles, name)).toContain(`"$MODEL_RUN" pick ${name} --private "\${{ ${PRIVATE_REPO} }}"`);
-      expect(pick(name, true), name).toBe("launcher=yes");
-      expect(pick(name, false), name).toBe("launcher=no");
+      expect(pick(name, true), name).toContain("launcher=yes");
+      expect(pick(name, false), name).toContain("launcher=no");
     }
   });
 
@@ -386,8 +387,10 @@ describe("role workflows in a public repo", () => {
     let uploads = 0;
     for (const name of modelJobs) {
       const ready = `always() && steps.${name === "implementer" ? "ready" : "attempts"}.outputs.go == 'true'`;
+      const onlyPrivate = (condition: string) =>
+        `${condition} && `.startsWith(`${ready} && ${PRIVATE_REPO} && `) && !condition.includes("||");
       const open = steps(name).filter(
-        (step) => publishes.test(step) && step.match(/^ +if: (.*)$/m)?.[1] !== `${ready} && ${PRIVATE_REPO}`,
+        (step) => publishes.test(step) && !onlyPrivate(step.match(/^ +if: (.*)$/m)?.[1] ?? ""),
       );
       expect(open, name).toHaveLength(1);
       expect(open[0]?.match(/^ +path: (.*)$/m)?.[1], name).toBe("${{ runner.temp }}/run-summary.json");

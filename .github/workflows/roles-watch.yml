@@ -25,6 +25,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Drop a link at the trusted path
+        run: if [ -L .roles-scripts ]; then unlink .roles-scripts; fi
       - uses: actions/checkout@v4
         with:
           path: .roles-scripts

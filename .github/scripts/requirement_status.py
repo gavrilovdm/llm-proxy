@@ -14,7 +14,8 @@ from xml.parsers import expat
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import role_check  # noqa: E402
-from ids_check import SPEC_ID, named_tests, requirement_texts, tests_without_id  # noqa: E402
+from accepted import status_in  # noqa: E402
+from ids_check import SPEC_ID, Mark, named_tests, read_marks, requirement_texts, tests_without_id  # noqa: E402
 from small_fix import NAMED_PLAN, PLAN  # noqa: E402
 
 PASSED, FAILED, SKIPPED, NOT_RUN = "passed", "failed", "skipped", "not run"
@@ -38,6 +39,7 @@ class NoFile(Exception):
 class Requirement:
     text: str
     tests: tuple[str, ...]
+    mark: Mark | None = None
 
 
 @dataclass(frozen=True)
@@ -48,7 +50,10 @@ class Report:
 
 def read_requirements(spec: str) -> dict[int, Requirement]:
     named, without_id = named_tests(spec), tests_without_id(spec)
-    return {n: Requirement(SPEC_ID.sub("", text).strip(), tuple(dict.fromkeys([*named.get(n, ()), *without_id.get(n, ())]))) for n, text in requirement_texts(spec).items()}
+    marks = read_marks(spec).marks
+    return {n: Requirement(SPEC_ID.sub("", text).strip(),
+                           tuple(dict.fromkeys([*named.get(n, ()), *without_id.get(n, ())])), marks.get(n))
+            for n, text in requirement_texts(spec).items()}
 
 
 def worst(results) -> str:
@@ -69,6 +74,9 @@ def evidence(name: str, reports: list[Report]) -> list[dict]:
 
 
 def judge(number: int, requirement: Requirement, changed: bool, reports: list[Report]) -> dict:
+    if requirement.mark and not changed:
+        return {"id": f"R{number}", "text": requirement.text, "status": role_check.NO_PERMANENT_TEST,
+                "reason": requirement.mark.reason, "checked_by": requirement.mark.checked_by, "tests": []}
     tests = [item for name in requirement.tests for item in evidence(name, reports)]
     result = worst({item["result"] for item in tests}) if tests else NO_TEST
     reason = CHANGED if changed else "" if result == PASSED else result
@@ -163,7 +171,7 @@ def plan_folders(gh, pull: dict, files: list[dict]) -> list[str]:
 
 def accepted_requirements(gh, folder: str) -> dict[int, Requirement]:
     spec = role_check._content(gh, f"{folder}/spec.md")
-    found = read_requirements(spec) if spec and role_check.status_in(spec) == "accepted" else {}
+    found = read_requirements(spec) if spec and status_in(spec) == "accepted" else {}
     if not found:
         raise NoFile(f"{folder} has no accepted spec with requirements on the default branch")
     return found
@@ -234,11 +242,15 @@ def file_on_the_card(gh, number: str) -> dict:
     return download(gh, entry)
 
 
-def lines_left(file: dict) -> list[str]:
+def requirement_lines(file: dict) -> list[str]:
     lines = []
     for folder in file["folders"]:
-        lines += [f"{role_check.shown_id(file, folder, item['id'])}: {item['reason']}: {item['text']}"
-                  for item in folder["requirements"] if item["status"] != "proved"]
+        for item in folder["requirements"]:
+            label = role_check.shown_id(file, folder, item["id"])
+            if item["status"] == role_check.NO_PERMANENT_TEST:
+                lines.append(f"{label}: {role_check.NO_PERMANENT_TEST}: {item['reason']}. Checked by: {item['checked_by']}.")
+            elif item["status"] != "proved":
+                lines.append(f"{label}: {item['reason']}: {item['text']}")
         lines += [f"{role_check.shown_id(file, folder, added)}: not accepted yet" for added in folder["added"]]
     return lines
 
@@ -250,9 +262,10 @@ def fetch(gh, number: str, out: str | None) -> int:
     head = role_check._get(gh, f"pulls/{file['pr']}")["head"]["sha"]
     if file["commit"] != head:
         raise NoFile(f"PR #{file['pr']}: the file is for the older commit {file['commit'][:7]}, the head is {head[:7]}")
-    entry, left = role_check.requirements_entry(file), lines_left(file)
-    print("\n".join([f"PR #{file['pr']} at {head[:7]}: {entry['proved']} of {entry['total']} requirements proved", *left]))
-    return 1 if left else 0
+    entry = role_check.requirements_entry(file)
+    print("\n".join([f"PR #{file['pr']} at {head[:7]}: {entry['proved']} of {entry['total']} requirements proved",
+                     *requirement_lines(file)]))
+    return 1 if entry["left"] or entry["added"] else 0
 
 
 def main(argv: list[str]) -> int:

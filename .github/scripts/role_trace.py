@@ -32,12 +32,15 @@ NETWORK = re.compile(r"stream disconnected before completion|connection (?:reset
                      r"temporarily unavailable|too many requests|rate limit|retries exhausted", re.I)
 MAX_TOOLS = 50
 QUOTA = re.compile(r"hit your\b.*?\blimit|insufficient_quota|usage limit (?:reached|exceeded)", re.I)
+CODEX_QUOTA = re.compile(r"\busage limit has been reached\b", re.I)
 
 
-def diagnostics(message):
+def diagnostics(message, *, codex=False):
     match = STATUS.search(message)
     status = int(match[1]) if match else None
-    if QUOTA.search(message):
+    if codex and status == 503:
+        reason = "network"
+    elif QUOTA.search(message) or (codex and (status == 429 or CODEX_QUOTA.search(message))):
         reason = "usage-limit"
     elif status:
         reason = "network" if status in (408, 429) or status >= 500 else "error"
@@ -147,44 +150,45 @@ def event_spans(trace_id, parent, metadata, events, at):
 
 
 def preflight(text):
-    for part, name in (("is not installed", "missing-program"), ("no Codex sign-in", "sign-in"),
+    for part, name in (("is not installed", "missing-program"), ("no readable key", "proxy-key"), ("sign-in", "sign-in"),
                        ("requirements.toml", "requirements"), ("managed proxy", "proxy"),
-                       ("guards do not hold", "guard"), ("PermissionError", "PermissionError"),
+                       ("guards do not hold", "guard"), ("guards were not checked", "guard-check"), ("PermissionError", "PermissionError"),
                        ("TimeoutExpired", "timeout"), ("hub's files", "missing-kit")):
         if part in text:
             return name
     return "unavailable"
 
 
-def attempt(job, outcome, fallback, session):
+def attempt(job, outcome, session):
     try:
         local = job.place == "session"
-        metadata = {"role": job.role, "provider": job.choice.provider, "model": job.choice.model,
-                    "effort": job.choice.effort, "failure": outcome.failure,
+        choice = job.choice
+        model = choice.model if choice else "no model"
+        metadata = {"role": job.role, "provider": choice and choice.provider, "model": choice and choice.model,
+                    "effort": choice and choice.effort, "failure": outcome.failure,
                     "run_id": os.getenv("GITHUB_RUN_ID"), "run_attempt": os.getenv("GITHUB_RUN_ATTEMPT")}
-        if outcome.failure == "unusable":
+        if not outcome.role_started:
             metadata["cause"] = preflight(outcome.text)
         trace_id = secrets.token_hex(16)
         start, end = outcome.started_ns, outcome.ended_ns
-        generation = job.provider["adapter"] == "codex" and outcome.failure != "unusable"
+        generation = job.provider.get("adapter") == "codex" and outcome.role_started
         details = {}
         if generation:
             tokens = outcome.tokens
             usage = {"input": tokens["input"] - tokens["cached_input"], "input_cached_tokens": tokens["cached_input"],
                      "output": tokens["output"]}
-            details = {"model.name": job.choice.model, "usage_details": json.dumps(usage),
-                       "cost_details": json.dumps({"total": outcome.cost_usd}), "input": text(job.task),
+            details = {"model.name": model, "usage_details": json.dumps(usage), "input": text(job.task),
                        "output": text(outcome.text) if not outcome.failure else None}
+            if outcome.cost_usd is not None:
+                details["cost_details"] = json.dumps({"total": outcome.cost_usd})
         events = list(outcome.events)
         if outcome.failure and (not events or events[-1].get("reason") != outcome.failure or events[-1]["kind"] != "error"):
             events.append({"kind": "error", "reason": outcome.failure})
-        if fallback:
-            events.append({"kind": "fallback", "reason": outcome.failure, "to": fallback.model})
         if not generation and not events:
             return
         shown = outcome.tools[:MAX_TOOLS]
         total = len(outcome.tools) if len(outcome.tools) > len(shown) else None
-        root = span(trace_id, f"{job.role}: {job.choice.model}", "generation" if generation else "span",
+        root = span(trace_id, f"{job.role}: {model}", "generation" if generation else "span",
                     start, end, {**metadata, "tools_total": total}, error=outcome.failure, **details)
         spans = [root, *event_spans(trace_id, root["spanId"], metadata, events, end)]
         for tool in shown:

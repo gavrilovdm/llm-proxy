@@ -19,6 +19,7 @@ MAX_ATTEMPTS = 3
 STUCK_AFTER = timedelta(minutes=60)
 SILENT_AFTER = timedelta(minutes=15)
 LOOKBACK = timedelta(hours=24)
+SCAN_INTERVAL = timedelta(minutes=10)
 UNKNOWN_RESET_WAIT = timedelta(minutes=60)
 LIMIT = re.compile(r"hit your\b.*?\blimit.*", re.I)
 WATCH_SILENT_AFTER = timedelta(minutes=30)
@@ -77,8 +78,13 @@ def decide(run, now):
     if run["failure"] == "usage-limit":
         if run["run_attempt"] >= MAX_ATTEMPTS:
             return Decision("notify", f"the usage limit stopped the run {run['run_attempt']} times, {_reset_clause(run['result_text'])}")
+        if run.get("limit_known"):
+            return Decision("rerun", "the router knows the limit and names the next model", now)
         started = _time(run["run_started_at"])
-        reset = reset_at(run["result_text"], started) or started + UNKNOWN_RESET_WAIT
+        known = run.get("reset_at")
+        reset = (_time(known) if known else reset_at(run["result_text"], started)) or started + UNKNOWN_RESET_WAIT
+        if reset > _time(run.get("created_at") or run["run_started_at"]) + LOOKBACK - SCAN_INTERVAL:
+            return Decision("notify", f"the usage limit resets at {reset:%Y-%m-%d %H:%M} UTC, after the watch stops looking at this run")
         if now >= reset:
             return Decision("rerun", "the usage limit has reset", reset)
         return Decision("wait", f"the usage limit resets at {reset:%H:%M} UTC", reset)
@@ -153,27 +159,28 @@ def roles_failure(gh, run, jobs):
         try:
             gh("run", "download", str(run["id"]), "-n", f"role-run-{role}-{run['id']}", "-D", tmp)
         except RuntimeError:
-            return None, ""
+            return None, "", {}
         output = task_metrics.output_file(tmp)
         if output is None:
-            return None, ""
+            return None, "", {}
         messages = json.loads(output.read_text())
     s = task_metrics.run_summary(messages)
-    text = next((m.get("result", "") for m in reversed(messages) if m.get("type") == "result"), "")
+    result = next((m for m in reversed(messages) if m.get("type") == "result"), {})
+    text = result.get("result", "")
     if s is None:
-        return None, text
+        return None, text, {}
     if s["failure"]:
-        return s["failure"], text
-    return ("lost-subagent" if s["lost_subagents"] else None), text
+        return s["failure"], text, {"reset_at": result.get("reset_at"), "limit_known": result.get("limit_known", False)}
+    return ("lost-subagent" if s["lost_subagents"] else None), text, {}
 
 
 def log_failure(gh, run, jobs):
     try:
         log = gh("run", "view", str(run["id"]), "--log-failed")
     except RuntimeError:
-        return None, ""
+        return None, "", {}
     m = LIMIT.search(log)
-    return ("usage-limit", m.group(0)) if m else (None, "")
+    return ("usage-limit", m.group(0), {}) if m else (None, "", {})
 
 
 WATCHED = {ROLES: roles_failure, "evals.yml": log_failure, "claude-code-review.yml": log_failure}
@@ -213,10 +220,11 @@ def latest_runs(gh, now):
             if (workflow == ROLES and number is None) or key in seen:
                 continue
             seen.add(key)
-            failure, text = (None, "")
+            failure, text, extra = None, "", {}
             if run["status"] == "completed" and run["conclusion"] != "success" and run["conclusion"] != "cancelled":
-                failure, text = failure_of(gh, run, jobs)
-            yield {**run, "workflow": workflow, "role": role, "jobs": jobs, "number": number, "failure": failure, "result_text": text}
+                failure, text, extra = failure_of(gh, run, jobs)
+            yield {**run, "workflow": workflow, "role": role, "jobs": jobs, "number": number, "failure": failure, "result_text": text,
+                   **extra}
 
 
 def _issue_number(gh, run):

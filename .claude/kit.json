@@ -29,29 +29,32 @@
     ]
   },
   "kit": {
-    "version": "5cce26007e7da74753edf1899977fc51cb607ada",
+    "version": "f5c21afda94db44a0df1513a465c3d812b96f3d6",
     "files": {
+      ".github/scripts/accepted.py": "19dacd225cc9dcdf9486ea7d2e8c4421d5655f2b12990ac7cfe4846e19f5c51d",
       ".github/scripts/comment_check.py": "d2d786cc22fcc1ead4caabf4516f495eca33747168de0839e58e6b9e7bedf4ac",
-      ".github/scripts/ids_check.py": "b6c7e8fdfa680c3991a3dc8d09080c265420ae7476533ca252c2e69b21fd9a88",
+      ".github/scripts/ids_check.py": "94bad0790a490baf80fb34328511c8087b973cf764aedd35ceca5f1ebb319200",
       ".github/scripts/masking.py": "249f82c77afd5429aee600935128b7f597f86a1d0873a7ce2aa3aca14dd9c3cf",
-      ".github/scripts/model_run.py": "cc34c0ea313783d521d4e11c289322f0419f8de1e2d76368dd98e0c3667bb3d0",
-      ".github/scripts/models.json": "1d04a7e5da23d6ac7bb3d853b12c53308826267f4b2bf21cc55768675dd48d1d",
+      ".github/scripts/model_run.py": "294d3023b7490ac10a6c787606905837ecb535ec7c990b449cbd0f0a42b2b588",
+      ".github/scripts/models.json": "c30983d5c7f18c37f78006509cbae5b0cc2f466dc95e5078ae5c997788e6ec94",
       ".github/scripts/owner_paths.py": "4acd31edd5586b384ab2f58768eddc10a9af5ad5440127d68be39f528ecf76ad",
-      ".github/scripts/report.py": "9abfed815333fdfe64b7a7ebd9a3765f6dd9ba95bae68ca649ca249914421a5f",
+      ".github/scripts/report.py": "018bd01e329b0e3326bfe391538e354b46f5b7707fd36eb61269591f81efb8e8",
       ".github/scripts/required_checks.py": "caf7415bdd0a75a01c5c8354c76199e201247e02ceb79f478a6a44d8ac71383b",
-      ".github/scripts/requirement_status.py": "127609ada3d306bec7d81c24fe8eddefc4755247d09a878c678ba190958b0a07",
+      ".github/scripts/requirement_status.py": "f3ea23b053a524e2fedcc4aad6fc43eb25031125ce891b89a877c8b2b67a1d09",
       ".github/scripts/review_findings.py": "d099ceff60a493f918829b49583ca8934e678f2ee02cd35249dd1c3c70a21b42",
-      ".github/scripts/role_check.py": "ea9dd95e7a824af033c8b7920eff9a0412992bc95fa6fc2f061d4c230185b32f",
-      ".github/scripts/role_trace.py": "1db0a25c101201c0bab8ef5c30d521dc1d598d90a1fa3f0877988714f4fd905e",
+      ".github/scripts/role_check.py": "6e71654923e3cf1bd6632be00f860b7e02bdb9ef13c5d00ae095165149904227",
+      ".github/scripts/role_trace.py": "400af50a55eb7737b8aac17625df2acef840c291ecf1e908c695d2dd9456c8e5",
       ".github/scripts/small_fix.py": "b7cfa4a55624377d299062ce69639df1b75e5ad52bd33742900d26213482136f",
-      ".github/scripts/task_metrics.py": "3caa8d6953ed04a6fd553c2324c1b68a6d482480aa10fbd35e44782a7cf78cbc",
-      ".github/scripts/watch.py": "4536435d04ad0f20482813b9a3a34e83168ad98d99fb2ef93c5a790134fb7dc0",
-      ".github/workflows/claude-code-review.yml": "6417f5fbc44c1c6c5c41f8e3e85107ba02d56ef708a8027e62b7ce3836ae6a53",
+      ".github/scripts/task_metrics.py": "5ed0670ea03c09aa43fb1c88ff73404b751cea919998199ec232cc2e1b4c8611",
+      ".github/scripts/watch.py": "45cf4921f55eb01d1dc70bcd214f96af0d4831025a9526029b52c7bea7cde28a",
+      ".github/workflows/claude-code-review.yml": "35495f00659d1b5d414c0181e9ee3b2887bccfb9bc47bd817eb51c2c5ddd6186",
       ".github/workflows/claude.yml": "f28f6b6394cd66d05544173f9b3688fa0cd13306b9fab072f03f553a81deab69",
       ".github/workflows/plan-check.yml": "8b68a310a800318d2f75b05ed4b04337702235350c4cd02ab4b1ed62968cfbcb",
       ".github/workflows/process-check.yml": "d9681a9716afb7dd74df4e3fae190f879eaa0a8f640fdfcd553f9c6222c358e7",
-      ".github/workflows/roles-watch.yml": "80a9395a40c6608ff9e2ecece5aae4ec178a607ccd189c823965393296db7b46",
-      ".github/workflows/roles.yml": "cc2f8e82e86fa8d76dfcbf587353b16c411e0694a774e3291233c050fb36a1d5"
+      ".github/workflows/roles-heartbeat.yml": "77f992218d6e8b07d82a536148bb26c5607b9339b77eef1fc157a57e48a0b32c",
+      ".github/workflows/roles-watch.yml": "b1108ed61838d5d58bd5ef2972dd3f6e017fcaff1157a32352f217b8bc64a9f7",
+      ".github/workflows/roles.yml": "162e71980eed22ae22bf76df03b578c0fda59df2cb67db5f3217e6998b6f8b33",
+      "REVIEW.md": "94f4d9885b435bad9c3a18ca0ac505213c0cff2619123db01d713039d2605b68"
     }
   }
 }

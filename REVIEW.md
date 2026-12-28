@@ -8,7 +8,7 @@ How a pull request in this repo is reviewed: by the automatic review (`.github/w
 2. **Security.** Secrets or tokens in the diff, injection, missing authorization checks, new network calls or permissions.
 3. **Intent.** The change does what its PR (and `docs/changes/<…>/spec.md` and `plan.md`, when they exist) says; nothing more. A departure from `plan.md` is explained in the PR.
 4. **Design.** Blocking: business logic in a view, template or migration; an invariant that code outside its owner can break; a hard-wired external dependency (HTTP, clock, LLM SDK) inside domain code; a copied business rule; a guard that hides a crash instead of fixing its cause; a speculative abstraction with one implementation.
-5. **Tests.** New behaviour has a test that calls the code the way its user does; a bug fix has a test that failed before the fix; no test was weakened to make it pass.
+5. **Tests.** A permanent test catches a harmful breakage that no other test or check would notice. See [Tests that stay](https://github.com/gavrilovdm/hub/blob/main/engineering/tests.md) and the repo's `## What must not break`. Important findings include a dangerous place without a test, a weakened or deleted test whose breakage harms, a mark on a dangerous requirement, and an added permanent test that breaks the rule. For the added test, name the test or check that already catches the breakage, or say why the breakage harms nobody.
 6. **Docs.** `AGENTS.md` matches what changed (commands, structure, "Things agents get wrong").
 
 ## Severity

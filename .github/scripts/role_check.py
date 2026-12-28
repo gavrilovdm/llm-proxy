@@ -14,11 +14,11 @@ from typing import Optional
 from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from accepted import unaccepted_artifacts  # noqa: E402
 from owner_paths import BUILT_IN, owner_files, owner_patterns, short_list  # noqa: E402
 from required_checks import WrongList, read_required_checks  # noqa: E402
 from small_fix import MAX_FILES, MAX_LINES, NAMED_PLAN, PLAN, SMALL_FIX, Change, size  # noqa: E402
 
-STATUS = re.compile(r"^(?:- )?\**Status:?\**:?\s*(\w+)", re.M | re.I)
 VERDICT = re.compile(r"^Verdict:\s*(approve-for-merge|changes-needed)\s+([0-9a-f]{7,40})\s*$", re.M)
 CLAIMS = (re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#(\d+)\b", re.I),
           re.compile(r"\brefs:?\s+#(\d+)\b", re.I))
@@ -47,9 +47,10 @@ OWNER_UNREAD = ("owner", "add the role's label again; if it repeats, open the ru
 NEXT_STEP = {
     ("planner", "success", None): ("owner", "answer the questions in the PR, or merge it"),
     ("implementer", "success", None): ("reviewer", "the review runs on the push"),
-    ("reviewer", "success", "approve-for-merge"): ("owner", "merge, or on a PR that holds only plan.md approve it with `role:implement`"),
+    ("reviewer", "success", "approve-for-merge"): (
+        "owner", "the owner or the session that leads the task: merge, or on a PR that holds only plan.md add `role:implement`"),
     ("reviewer", "success", "changes-needed"): (
-        "owner", 'add `role:implement` again, or answer under "Owner decision needed"'),
+        "owner", "the owner or the session that leads the task: add `role:implement` again, or answer the findings in the PR"),
     ("analyst", "success", None): OWNER_LIMIT,
 }
 
@@ -120,27 +121,15 @@ def _content(gh, path, ref=None):
         raise
 
 
-def status_in(text):
-    m = STATUS.search(text)
-    return m.group(1).lower() if m else ""
-
-
-def _artifact_status(gh, path):
+def _artifact_content(gh, path):
     try:
-        text = gh("api", f"repos/{{owner}}/{{repo}}/contents/{path}", "-H", "Accept: application/vnd.github.raw")
+        return _content(gh, path)
     except GhError:
         return None
-    return status_in(text)
 
 
 def _artifacts_gate(gh, view):
-    folders = sorted({path.rsplit("/", 1)[0] for path in _paths(view) if PLAN.fullmatch(path)})
-    unaccepted = []
-    for folder in folders:
-        for name in ("intent.md", "spec.md"):
-            status = _artifact_status(gh, f"{folder}/{name}")
-            if status != "accepted":
-                unaccepted.append(f"{folder}/{name}: {status or 'missing'}")
+    unaccepted = unaccepted_artifacts(_paths(view), lambda path: _artifact_content(gh, path))
     return Gate("artifacts accepted", not unaccepted, "; ".join(unaccepted) or "intent and spec accepted")
 
 
@@ -511,7 +500,8 @@ def new_data(task, limit):
     }
 
 
-NO_REQUIREMENTS = {"pr": 0, "commit": "", "url": "", "proved": 0, "total": 0, "left": [], "added": []}
+NO_PERMANENT_TEST = "no permanent test"
+NO_REQUIREMENTS = {"pr": 0, "commit": "", "url": "", "proved": 0, "total": 0, "left": [], "added": [], "untested": []}
 
 
 def shown_id(file, folder, requirement_id):
@@ -520,16 +510,19 @@ def shown_id(file, folder, requirement_id):
 
 def requirements_entry(file):
     found = [(folder, item) for folder in file["folders"] for item in folder["requirements"]]
-    left = [shown_id(file, folder, item["id"]) for folder, item in found if item["status"] != "proved"]
-    return {"pr": file["pr"], "commit": file["commit"], "url": file["run_url"], "proved": len(found) - len(left),
-            "total": len(found), "left": left,
+    untested = [shown_id(file, folder, item["id"]) for folder, item in found if item["status"] == NO_PERMANENT_TEST]
+    left = [shown_id(file, folder, item["id"]) for folder, item in found if item["status"] not in ("proved", NO_PERMANENT_TEST)]
+    total = len(found) - len(untested)
+    return {"pr": file["pr"], "commit": file["commit"], "url": file["run_url"], "proved": total - len(left),
+            "total": total, "left": left, "untested": untested,
             "added": [shown_id(file, folder, added) for folder in file["folders"] for added in folder["added"]]}
 
 
 def _requirements_line(entry):
+    untested = f", {NO_PERMANENT_TEST}: {', '.join(entry['untested'])}" if entry.get("untested") else ""
     left = f", left: {', '.join(entry['left'])}" if entry["left"] else ""
     added = f", added, not accepted yet: {', '.join(entry['added'])}" if entry["added"] else ""
-    return (f"Requirements: {entry['proved']} of {entry['total']} proved at {entry['commit'][:7]}{left}{added} "
+    return (f"Requirements: {entry['proved']} of {entry['total']} proved at {entry['commit'][:7]}{untested}{left}{added} "
             f"([file]({entry['url']}))")
 
 
@@ -537,7 +530,11 @@ def _models_line(used):
     parts = []
     for m in used:
         stopped = f" stopped: {m['reason']}" if m["reason"] else ""
-        parts.append(f"{m['model']} ({m['effort']}){stopped}")
+        if not m["model"]:
+            parts.append(f"no model: {m.get('why') or 'no reason given'}")
+            continue
+        unknown = ", cost unknown" if m.get("cost_unknown") else ""
+        parts.append(f"{m['model']} ({m['effort']}{unknown}){stopped}")
     return " → ".join(parts)
 
 
@@ -547,7 +544,10 @@ def run_models():
         return []
     import task_metrics
     safe = lambda text: re.sub(r"[<>`@]", "", text)[:200] if text else None
-    return [{"model": m["model"], "effort": m["effort"], "reason": safe(m["reason"])} for m in task_metrics.role_models(Path(output))]
+    return [{"model": m["model"], "effort": m["effort"], "reason": safe(m["reason"]),
+             **({"why": safe(m.get("route_reason") or m.get("failure_reason"))} if not m["model"] else {}),
+             **({"cost_unknown": True} if m.get("cost_usd", 0) is None else {})}
+            for m in task_metrics.role_models(Path(output))]
 
 
 def render_card(data):
@@ -584,7 +584,8 @@ def _has_shape(value, model):
 
 
 def _is_requirements_entry(value):
-    return _has_shape(value, NO_REQUIREMENTS) and all(isinstance(shown, str) for shown in value["left"] + value["added"])
+    return _has_shape(value, NO_REQUIREMENTS) and all(isinstance(shown, str)
+        for key in ("left", "added", "untested") for shown in value[key])
 
 
 def _is_sound(data):
@@ -611,6 +612,8 @@ def parse_data(body):
         data.setdefault(key, empty)
         if isinstance(empty, dict) and isinstance(data[key], dict):
             data[key] = {**empty, **data[key]}
+    if isinstance(data["requirements"], dict):
+        data["requirements"].setdefault("untested", [])
     return data if _is_sound(data) else None
 
 
