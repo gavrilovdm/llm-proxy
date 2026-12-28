@@ -29,7 +29,7 @@
     ]
   },
   "kit": {
-    "version": "f5c21afda94db44a0df1513a465c3d812b96f3d6",
+    "version": "c9b156c8f1a17fe1e5969845159dcc64450ffdf8",
     "files": {
       ".github/scripts/accepted.py": "19dacd225cc9dcdf9486ea7d2e8c4421d5655f2b12990ac7cfe4846e19f5c51d",
       ".github/scripts/comment_check.py": "d2d786cc22fcc1ead4caabf4516f495eca33747168de0839e58e6b9e7bedf4ac",
@@ -42,7 +42,7 @@
       ".github/scripts/required_checks.py": "caf7415bdd0a75a01c5c8354c76199e201247e02ceb79f478a6a44d8ac71383b",
       ".github/scripts/requirement_status.py": "f3ea23b053a524e2fedcc4aad6fc43eb25031125ce891b89a877c8b2b67a1d09",
       ".github/scripts/review_findings.py": "d099ceff60a493f918829b49583ca8934e678f2ee02cd35249dd1c3c70a21b42",
-      ".github/scripts/role_check.py": "6e71654923e3cf1bd6632be00f860b7e02bdb9ef13c5d00ae095165149904227",
+      ".github/scripts/role_check.py": "6071fb76bd7e96af5106610ccf4d28a9263558b4a2efe278cd18a7fffe616ea7",
       ".github/scripts/role_trace.py": "400af50a55eb7737b8aac17625df2acef840c291ecf1e908c695d2dd9456c8e5",
       ".github/scripts/small_fix.py": "b7cfa4a55624377d299062ce69639df1b75e5ad52bd33742900d26213482136f",
       ".github/scripts/task_metrics.py": "5ed0670ea03c09aa43fb1c88ff73404b751cea919998199ec232cc2e1b4c8611",

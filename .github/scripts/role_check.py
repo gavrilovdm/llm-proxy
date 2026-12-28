@@ -588,10 +588,15 @@ def _is_requirements_entry(value):
         for key in ("left", "added", "untested") for shown in value[key])
 
 
+def _is_model_entry(value):
+    return (_has_shape(value, {"model": None, "effort": None, "reason": None})
+            and all(value[key] is None or isinstance(value[key], str) for key in ("model", "effort")))
+
+
 def _is_sound(data):
     return (_has_shape(data, new_data("", DEFAULT_LIMIT)) and data["counted"] in (None, *COUNTED_STAGES)
             and all(role in ROLES for role in data["limit_reached"])
-            and all(isinstance(used, list) and all(_has_shape(m, {"model": "", "effort": "", "reason": None}) for m in used)
+            and all(isinstance(used, list) and all(_is_model_entry(m) for m in used)
                     for used in data["models"].values())
             and (data["requirements"] is None or _is_requirements_entry(data["requirements"])))
 
