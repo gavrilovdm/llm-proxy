@@ -338,16 +338,17 @@ describe("role workflows in a public repo", () => {
   it("start the launcher only in a private repo", () => {
     const routerOffersGpt = `
 import sys
-from pathlib import Path
 sys.path.insert(0, ".github/scripts")
 import model_run
 model_run.ask_router = lambda *_: model_run.Route(model_run.Choice("openai", "gpt", "high"), "router")
-print("\\n".join(model_run.pick(sys.argv[1], sys.argv[2], Path(sys.argv[3]))))
+sys.exit(model_run.main(sys.argv))
 `;
     const pick = (name: string, isPrivate: boolean) =>
-      spawnSync("python3", ["-B", "-c", routerOffersGpt, name, String(isPrivate), join(dir, "output.json")], {
-        encoding: "utf8",
-      }).stdout.split("\n");
+      spawnSync(
+        "python3",
+        ["-B", "-c", routerOffersGpt, "pick", name, "--private", String(isPrivate), "--output", join(dir, "output.json")],
+        { encoding: "utf8" },
+      ).stdout.split("\n");
     for (const name of modelJobs) {
       expect(job(roles, name)).toContain(`"$MODEL_RUN" pick ${name} --private "\${{ ${PRIVATE_REPO} }}"`);
       expect(pick(name, true), name).toContain("launcher=yes");
