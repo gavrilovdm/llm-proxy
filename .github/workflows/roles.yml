@@ -251,6 +251,7 @@ jobs:
           restrict_untrusted_prs: "false"
           prompt: ${{ steps.task.outputs.text }}
           claude_args: >-
+            --settings '{"sandbox":{"allowUnsandboxedCommands":false}}'
             --max-turns 40
             ${{ steps.model.outputs.claude_args }}
             --debug-file ${{ runner.temp }}/claude-debug.log
@@ -568,6 +569,7 @@ jobs:
           prompt: |
             ${{ steps.task.outputs.text }}
           claude_args: >-
+            --settings '{"sandbox":{"allowUnsandboxedCommands":false}}'
             --max-turns 50
             ${{ steps.model.outputs.claude_args }}
             --debug-file ${{ runner.temp }}/claude-debug.log
@@ -862,6 +864,7 @@ jobs:
           allowed_bots: '*'
           prompt: ${{ steps.task.outputs.text }}
           claude_args: >-
+            --settings '{"sandbox":{"allowUnsandboxedCommands":false}}'
             --max-turns 60
             ${{ steps.model.outputs.claude_args }}
             --debug-file ${{ runner.temp }}/claude-debug.log
@@ -1121,6 +1124,7 @@ jobs:
           prompt: |
             ${{ steps.task.outputs.text }}
           claude_args: >-
+            --settings '{"sandbox":{"allowUnsandboxedCommands":false}}'
             --max-turns 40
             ${{ steps.model.outputs.claude_args }}
             --debug-file ${{ runner.temp }}/claude-debug.log

@@ -29,7 +29,7 @@
     ]
   },
   "kit": {
-    "version": "c9b156c8f1a17fe1e5969845159dcc64450ffdf8",
+    "version": "e7b649a49edd3ffb7d3a8cba769cd4414b2a2a03",
     "files": {
       ".github/scripts/accepted.py": "19dacd225cc9dcdf9486ea7d2e8c4421d5655f2b12990ac7cfe4846e19f5c51d",
       ".github/scripts/comment_check.py": "d2d786cc22fcc1ead4caabf4516f495eca33747168de0839e58e6b9e7bedf4ac",
@@ -47,13 +47,13 @@
       ".github/scripts/small_fix.py": "b7cfa4a55624377d299062ce69639df1b75e5ad52bd33742900d26213482136f",
       ".github/scripts/task_metrics.py": "5ed0670ea03c09aa43fb1c88ff73404b751cea919998199ec232cc2e1b4c8611",
       ".github/scripts/watch.py": "45cf4921f55eb01d1dc70bcd214f96af0d4831025a9526029b52c7bea7cde28a",
-      ".github/workflows/claude-code-review.yml": "35495f00659d1b5d414c0181e9ee3b2887bccfb9bc47bd817eb51c2c5ddd6186",
-      ".github/workflows/claude.yml": "f28f6b6394cd66d05544173f9b3688fa0cd13306b9fab072f03f553a81deab69",
+      ".github/workflows/claude-code-review.yml": "dce3205f5423b0d7bec1408cff16c59a01e291f314f57397b14ef696d4fdfe1f",
+      ".github/workflows/claude.yml": "162be9f7954c1a3f508867247830bc183a9b4d3ec7f4850d40ec879e3207516f",
       ".github/workflows/plan-check.yml": "8b68a310a800318d2f75b05ed4b04337702235350c4cd02ab4b1ed62968cfbcb",
       ".github/workflows/process-check.yml": "d9681a9716afb7dd74df4e3fae190f879eaa0a8f640fdfcd553f9c6222c358e7",
       ".github/workflows/roles-heartbeat.yml": "77f992218d6e8b07d82a536148bb26c5607b9339b77eef1fc157a57e48a0b32c",
       ".github/workflows/roles-watch.yml": "b1108ed61838d5d58bd5ef2972dd3f6e017fcaff1157a32352f217b8bc64a9f7",
-      ".github/workflows/roles.yml": "162e71980eed22ae22bf76df03b578c0fda59df2cb67db5f3217e6998b6f8b33",
+      ".github/workflows/roles.yml": "cac883a83b73c9d54477c1aa4c795f0e5ca7ff9224a4109bbdbd0c99d69cf641",
       "REVIEW.md": "94f4d9885b435bad9c3a18ca0ac505213c0cff2619123db01d713039d2605b68"
     }
   }
