@@ -51,6 +51,7 @@ jobs:
           additional_permissions: |
             actions: read
           claude_args: >-
+            --settings '{"sandbox":{"allowUnsandboxedCommands":false}}'
             --max-turns 40
             --allowed-tools "Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr checks:*),Bash(gh pr comment:*)${{ github.event.repository.private == true && vars.ROLE_RELEASE_APP_ID == '' && ',Bash(gh pr merge:*),Bash(gh pr close:*)' || '' }}"
             --append-system-prompt "You run in GitHub Actions for gavrilovdm. Follow the hub router and skills. ${{ github.event.repository.private == true && vars.ROLE_RELEASE_APP_ID == '' && 'Before merging, wait for green CI (gh pr checks --watch), then merge with gh pr merge NUMBER --merge --delete-branch in a separate call, with the number of the PR and nothing else in that call. Explain every merge or close in a PR comment.' || 'Never merge or close a PR: the owner does.' }} ${{ github.event.repository.private != true && 'This repository is public and hub is private: never quote hub files in a comment, commit or PR.' || '' }}"
